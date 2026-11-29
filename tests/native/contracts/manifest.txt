@@ -155,3 +155,11 @@ reject mesh_alignment_large cases/mesh_alignment_large.sotlas
 reject mesh_alignment_dynamic cases/mesh_alignment_dynamic.sotlas
 reject mesh_duplicate_field cases/mesh_duplicate_field.sotlas
 syntax mesh_alignment_syntax cases/mesh_alignment_syntax.sotlas
+pass pivot_u32 cases/pivot_u32.sotlas
+pass pivot_u64 cases/pivot_u64.sotlas
+trap pivot_unaligned cases/pivot_unaligned.sotlas
+reject pivot_unsafe cases/pivot_unsafe.sotlas
+reject pivot_readonly cases/pivot_readonly.sotlas
+reject pivot_width cases/pivot_width.sotlas
+reject pivot_mixed_types cases/pivot_mixed_types.sotlas
+syntax pivot_arity cases/pivot_arity.sotlas

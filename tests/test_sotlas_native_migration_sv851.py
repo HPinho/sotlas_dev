@@ -144,7 +144,17 @@ if target_opcode_is_valid(invalid) || !target_opcode_is_valid(TargetOpcode::Poin
     || !target_opcode_is_valid(TargetOpcode::ByteSwap64)
     || !target_opcode_is_valid(TargetOpcode::Probe)
     || !target_opcode_is_valid(TargetOpcode::QuenchFence)
-    || !target_opcode_is_valid(TargetOpcode::PulseFence){return 1;}return 42;''')
+    || !target_opcode_is_valid(TargetOpcode::PulseFence)
+    || !target_opcode_is_valid(TargetOpcode::AtomicCompareExchange){return 1;}return 42;''')
+
+    def test_pivot_uses_locked_cmpxchg_at_both_widths(self):
+        obj = self.compile('sv851_pivot', '''fn exchange32(p:*mut u32)->u32{return unsafe{pivot(p,0,1)};}
+fn exchange64(p:*mut u64)->u64{return unsafe{pivot(p,0,1)};}
+pub fn main_entry()->u32{return 42;}''')
+        data = obj.read_bytes()
+        self.assertEqual(data.count(bytes.fromhex('f0 0f b1 11')), 1)
+        self.assertEqual(data.count(bytes.fromhex('f0 48 0f b1 11')), 1)
+        self.execute(obj)
 
     def test_quench_emits_store_and_full_fences_even_for_an_empty_block(self):
         plain = self.compile('sv851_no_fence', 'pub fn main_entry()->u32{return 42;}')

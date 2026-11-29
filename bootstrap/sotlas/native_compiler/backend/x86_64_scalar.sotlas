@@ -2486,6 +2486,39 @@ pub fn emit_elf64_module_object(
                     if !target_type_is_float(source_type) || source_type == result_type
                         || !append_object_float_slot(output, capacity, &mut code, operand.value_id - slot_base, source_type, 90)
                         || !append_object_float_slot(output, capacity, &mut code, instruction.result_value - slot_base, result_type, 17) { return false; }
+                } else if instruction.opcode == TargetOpcode::AtomicCompareExchange {
+                    let typ: TargetTypeTag = instruction.type_tag;
+                    if instruction.operand_count != 3 || result_type != typ
+                        || (typ != TargetTypeTag::U32 && typ != TargetTypeTag::U64) { return false; }
+                    let address: TargetOperand = unsafe { *(operands+instruction.first_operand) };
+                    let before: TargetOperand = unsafe { *(operands+instruction.first_operand+1) };
+                    let after: TargetOperand = unsafe { *(operands+instruction.first_operand+2) };
+                    if object_value_type(values,ir.value_count,address.value_id) != TargetTypeTag::Pointer
+                        || object_value_type(values,ir.value_count,before.value_id) != typ
+                        || object_value_type(values,ir.value_count,after.value_id) != typ { return false; }
+                    let mut mask: u8 = 3;
+                    if typ == TargetTypeTag::U64 { mask = 7; }
+                    // RCX holds the address. Trap before touching unaligned storage.
+                    if !append_object_slot_load_ptr_rcx(output,capacity,&mut code,address.value_id-slot_base)
+                        || !append_object_byte(output,capacity,&mut code,246)
+                        || !append_object_byte(output,capacity,&mut code,193)
+                        || !append_object_byte(output,capacity,&mut code,mask)
+                        || !append_object_byte(output,capacity,&mut code,116)
+                        || !append_object_byte(output,capacity,&mut code,2)
+                        || !append_object_byte(output,capacity,&mut code,15)
+                        || !append_object_byte(output,capacity,&mut code,11) { return false; }
+                    // RDX is the replacement, RAX is the comparison and observed value.
+                    if !append_object_slot_load_typed(output,capacity,&mut code,after.value_id-slot_base,typ)
+                        || !append_object_byte(output,capacity,&mut code,72)
+                        || !append_object_byte(output,capacity,&mut code,137)
+                        || !append_object_byte(output,capacity,&mut code,194)
+                        || !append_object_slot_load_typed(output,capacity,&mut code,before.value_id-slot_base,typ)
+                        || !append_object_byte(output,capacity,&mut code,240) { return false; }
+                    if typ == TargetTypeTag::U64 && !append_object_byte(output,capacity,&mut code,72) { return false; }
+                    if !append_object_byte(output,capacity,&mut code,15)
+                        || !append_object_byte(output,capacity,&mut code,177)
+                        || !append_object_byte(output,capacity,&mut code,17)
+                        || !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,typ) { return false; }
                 } else if instruction.opcode == TargetOpcode::PulseFence {
                     if instruction.result_value != TARGET_VALUE_NONE || instruction.operand_count != 0
                         || instruction.type_tag != TargetTypeTag::Void || instruction.immediate_bits > 2 { return false; }

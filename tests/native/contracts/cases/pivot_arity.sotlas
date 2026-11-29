@@ -1,0 +1,7 @@
+module pivot_arity;
+
+fn exchange(address: *mut u32) -> u32 {
+    return unsafe { pivot(address, 42) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

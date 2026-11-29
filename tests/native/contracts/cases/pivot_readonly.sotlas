@@ -1,0 +1,7 @@
+module pivot_readonly;
+
+fn exchange(address: *const u32) -> u32 {
+    return unsafe { pivot(address, 0, 42) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

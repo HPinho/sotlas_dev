@@ -422,6 +422,7 @@ pub fn native_match_error_text(reason: u32) -> *const u8 {
     if reason == 13 { return "comptime requires a constant scalar expression"; }
     if reason == 14 { return "mesh alignment must be a constant power of two from 1 to 8"; }
     if reason == 15 { return "duplicate mesh field"; }
+    if reason == 16 { return "pivot requires a mutable u32 or u64 pointer and two values of its pointee type"; }
     return "unsupported native form";
 }
 
@@ -2994,6 +2995,49 @@ impl ScalarLowering {
         return true;
     }
 
+    pub fn pivot_type(self: &Self, address: usize) -> TargetTypeTag {
+        let reference: usize = self.pointer_expression_type_ref(address);
+        if reference == 0 || reference >= self.node_count { return TargetTypeTag::Invalid; }
+        let pointer: AstNode = unsafe { *(self.nodes+reference) };
+        let sem: Sema = Sema::new();
+        if pointer.int_value != 0 || pointer.str_len <= 5
+            || !sem.source_slice_equals(self.source,self.source_len,pointer.str_offset,5,"*mut ",5) {
+            return TargetTypeTag::Invalid;
+        }
+        let typ: TargetTypeTag = self.pointer_pointee_type_tag(reference);
+        if typ == TargetTypeTag::U32 || typ == TargetTypeTag::U64 { return typ; }
+        return TargetTypeTag::Invalid;
+    }
+
+    pub fn lower_pivot(mut self: &mut Self, index: usize, address: usize, expected_type: TargetTypeTag,
+        first_parameter: usize, parameter_count: usize) -> u32 {
+        if address == 0 || address >= self.node_count || self.constant_evaluation { return 0; }
+        let expected: usize = unsafe { (*(self.nodes+address)).next_sibling };
+        if expected == 0 || expected >= self.node_count { return 0; }
+        let desired: usize = unsafe { (*(self.nodes+expected)).next_sibling };
+        if desired == 0 || desired >= self.node_count { return 0; }
+        let typ: TargetTypeTag = self.pivot_type(address);
+        if typ == TargetTypeTag::Invalid || (expected_type != TargetTypeTag::Invalid && expected_type != typ) {
+            if self.error_node == 0 { self.error_node=index; self.error_reason=16; }
+            return 0;
+        }
+        let pointer: u32 = self.lower_expression(address,TargetTypeTag::Pointer,first_parameter,parameter_count);
+        let before: u32 = self.lower_expression(expected,typ,first_parameter,parameter_count);
+        let after: u32 = self.lower_expression(desired,typ,first_parameter,parameter_count);
+        if pointer == 0 || before == 0 || after == 0
+            || unsafe { (*(self.values+pointer as usize-1)).type_tag } != TargetTypeTag::Pointer
+            || unsafe { (*(self.values+before as usize-1)).type_tag } != typ
+            || unsafe { (*(self.values+after as usize-1)).type_tag } != typ {
+            if self.error_node == 0 { self.error_node=index; self.error_reason=16; }
+            return 0;
+        }
+        let first: u32 = self.operand_count as u32;
+        let result: u32 = self.append_value(typ,0,0);
+        if result == 0 || !self.append_operand(pointer) || !self.append_operand(before) || !self.append_operand(after)
+            || !self.append_instruction(TargetOpcode::AtomicCompareExchange,result,typ,first,3,index) { return 0; }
+        return result;
+    }
+
     pub fn lower_expression(
         mut self: &mut Self,
         expression_index: usize,
@@ -3006,6 +3050,9 @@ impl ScalarLowering {
             return TARGET_VALUE_NONE;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
+        if expression.kind == AstKind::ExprPivot {
+            return self.lower_pivot(expression_index,expression.first_child,type_tag,first_parameter,parameter_count);
+        }
         if expression.kind == AstKind::ExprComptime {
             let mut typ: TargetTypeTag = type_tag;
             if typ == TargetTypeTag::Invalid {
@@ -4815,6 +4862,7 @@ impl ScalarLowering {
             return TargetTypeTag::Invalid;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
+        if expression.kind == AstKind::ExprPivot { return self.pivot_type(expression.first_child); }
         if expression.kind == AstKind::ExprComptime {
             let child: usize = expression.first_child;
             if child == 0 || child >= self.node_count { return TargetTypeTag::Invalid; }
@@ -7420,7 +7468,8 @@ impl ScalarLowering {
             if node.kind == AstKind::FnDecl { break; }
             if node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
                 || node.kind == AstKind::GateStmt || node.kind == AstKind::QuenchStmt
-                || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime { return true; }
+                || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime
+                || node.kind == AstKind::ExprPivot { return true; }
             if node.kind == AstKind::AssignStmt && node.int_value != 0 { return true; }
             if node.kind == AstKind::ExprIdent && self.global_record_id(i) != 0 { needs_cfg=true; }
             let mut signed_narrow: bool = false;
@@ -7832,6 +7881,9 @@ impl ScalarLowering {
 
     pub fn cfg_simple(mut self: &mut Self, index: usize, first_parameter: usize, parameter_count: usize) -> bool {
         let stmt: AstNode = unsafe { *(self.nodes + index) };
+        if stmt.kind == AstKind::ExprPivot {
+            return self.lower_pivot(index,stmt.first_child,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0;
+        }
         if stmt.kind == AstKind::PulseStmt {
             if stmt.int_value < 0 || stmt.int_value > 2
                 || !self.append_instruction(TargetOpcode::PulseFence,0,TargetTypeTag::Void,0,0,index) {

@@ -1,0 +1,7 @@
+module pivot_unaligned;
+
+pub fn main_entry() -> u32 {
+    let address: *mut u64 = unsafe { 1 as *mut u64 };
+    let observed: u64 = unsafe { pivot(address, 0, 42) };
+    return observed as u32;
+}

@@ -1,0 +1,12 @@
+module pivot_u32;
+
+pub fn main_entry() -> u32 {
+    let mut value: u32 = 7;
+    let address: *mut u32 = unsafe { (&mut value) as *mut u32 };
+    let first = unsafe { pivot(address, 7, 42) };
+    let second: u32 = unsafe { pivot(address, 7, 99) };
+    if first != 7 || second != 42 || value != 42 { return 1; }
+    unsafe { pivot(address, 42, 43); }
+    if value != 43 { return 2; }
+    return 0;
+}

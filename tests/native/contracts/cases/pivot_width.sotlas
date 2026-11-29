@@ -1,0 +1,7 @@
+module pivot_width;
+
+fn exchange(address: *mut u16) -> u16 {
+    return unsafe { pivot(address, 0, 42) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

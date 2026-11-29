@@ -1,0 +1,7 @@
+module pivot_mixed_types;
+
+fn exchange(address: *mut u32, expected: u64) -> u32 {
+    return unsafe { pivot(address, expected, 42) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

@@ -65,7 +65,8 @@ pub enum AstKind {
     PatternWildcard = 60,
     PulseStmt = 61,
     MouldBlock = 62,
-    ExprComptime = 63
+    ExprComptime = 63,
+    ExprPivot = 64
 }
 
 pub fn native_record_declaration(kind: AstKind) -> bool {
