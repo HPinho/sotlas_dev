@@ -242,10 +242,12 @@ impl Parser {
                     && (kind == TokenKind::OpenBrace || kind == TokenKind::SemiColon) {
                     break;
                 }
-                if context == 4
+                if (context == 4 || context == 7)
                     && (kind == TokenKind::SemiColon || kind == TokenKind::Comma || kind == TokenKind::CloseBrace) {
                     break;
                 }
+                if context == 7 && consumed && kind == TokenKind::Ident
+                    && self.token_word(self.current(),"align",5) { break; }
                 if context == 5 && consumed
                     && (kind == TokenKind::Plus || kind == TokenKind::Minus
                         || (kind == TokenKind::Star && type_complete) || kind == TokenKind::Slash
@@ -1333,7 +1335,7 @@ impl Parser {
             }
             if self.match_token(TokenKind::OpenBrace) {
                 self.advance();
-                if inner.kind == TokenKind::KwStruct {
+                if inner.kind == TokenKind::KwStruct || inner.kind == TokenKind::KwMesh {
                     while !self.is_at_end() && !self.match_token(TokenKind::CloseBrace) {
                         if self.match_token(TokenKind::KwPub) {
                             self.advance();
@@ -1362,9 +1364,21 @@ impl Parser {
                             return 0;
                         }
 
-                        let field_type: usize = self.parse_type_ref(4);
+                        let mut field_context: i64 = 4;
+                        if inner.kind == TokenKind::KwMesh { field_context = 7; }
+                        let field_type: usize = self.parse_type_ref(field_context);
                         if field_type == 0 || !self.append_child(field_node, field_type) {
                             return 0;
+                        }
+                        if inner.kind == TokenKind::KwMesh && self.match_token(TokenKind::Ident)
+                            && self.token_word(self.current(),"align",5) {
+                            self.advance();
+                            self.expect(TokenKind::OpenParen);
+                            if self.error_count != 0 { return 0; }
+                            let alignment: usize = self.parse_expression();
+                            self.expect(TokenKind::CloseParen);
+                            if alignment == 0 || self.error_count != 0
+                                || !self.append_child(field_node,alignment) { return 0; }
                         }
                         if !self.match_token(TokenKind::SemiColon) {
                             if self.error_count == 0 {
@@ -1385,13 +1399,13 @@ impl Parser {
                     self.advance();
                 } else {
                     if !self.match_token(TokenKind::CloseBrace) {
-                        // Mesh/spec members remain outside this native subset.
+                        // Spec members remain outside this native subset.
                         self.reject_current();
                         return 0;
                     }
                     self.advance();
                 }
-            }
+            } else if inner.kind == TokenKind::KwMesh { self.reject_current(); return 0; }
             return struct_node;
         } else if inner.kind == TokenKind::KwEnum {
             self.advance();

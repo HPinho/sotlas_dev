@@ -1,0 +1,5 @@
+module mesh_alignment_nonpower;
+
+mesh Invalid { value: u8 align(3); }
+
+pub fn main_entry() -> u32 { return 0; }

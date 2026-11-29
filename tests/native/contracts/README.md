@@ -147,4 +147,6 @@ statements. Seven `mould` cases cover module constants and layout checks,
 false or non-constant assertions, non-boolean predicates and invalid
 block statements. Seven `comptime` cases exercise constant expressions,
 layouts, nested evaluation, runtime captures, overflow and required
-parentheses. The suite has 148 contracts.
+parentheses. Eight `mesh` cases cover aligned fields, actual addresses,
+nested arrays and static storage, and invalid alignments or fields. The
+suite has 156 contracts.

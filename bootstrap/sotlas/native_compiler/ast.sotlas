@@ -68,6 +68,10 @@ pub enum AstKind {
     ExprComptime = 63
 }
 
+pub fn native_record_declaration(kind: AstKind) -> bool {
+    return kind == AstKind::StructDecl || kind == AstKind::MeshDecl;
+}
+
 pub struct AstNode {
     pub kind: AstKind;
     pub span: Span;

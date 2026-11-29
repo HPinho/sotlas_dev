@@ -1,0 +1,6 @@
+module mesh_alignment_dynamic;
+
+static mut width: u32 = 8;
+mesh Invalid { value: u8 align(width); }
+
+pub fn main_entry() -> u32 { return 0; }

@@ -420,6 +420,8 @@ pub fn native_match_error_text(reason: u32) -> *const u8 {
     if reason == 11 { return "static mould assertion failed"; }
     if reason == 12 { return "mould probe requires a constant boolean condition"; }
     if reason == 13 { return "comptime requires a constant scalar expression"; }
+    if reason == 14 { return "mesh alignment must be a constant power of two from 1 to 8"; }
+    if reason == 15 { return "duplicate mesh field"; }
     return "unsupported native form";
 }
 
@@ -6596,7 +6598,7 @@ impl ScalarLowering {
         let mut declaration: usize = unsafe{(*(self.nodes+module_index)).first_child};
         while declaration != 0 && declaration < self.node_count {
             let candidate: AstNode = unsafe{*(self.nodes+declaration)};
-            if (candidate.kind == AstKind::StructDecl || candidate.kind == AstKind::EnumDecl)
+            if (native_record_declaration(candidate.kind) || candidate.kind == AstKind::EnumDecl)
                 && self.source_name_equals(start,end-start,candidate.str_offset,candidate.str_len) {
                 if candidate.kind == AstKind::EnumDecl {
                     let enumeration: u32 = self.find_enum(candidate.str_offset,candidate.str_len);
@@ -6615,7 +6617,7 @@ impl ScalarLowering {
         let mut child: usize = declaration.first_child;
         while child != 0 && child < self.node_count {
             let member: AstNode = unsafe{*(self.nodes+child)};
-            if declaration.kind == AstKind::StructDecl {
+            if native_record_declaration(declaration.kind) {
                 if member.kind != AstKind::FieldDecl || !self.layout_type_ready(member.first_child,module_index) { return false; }
             } else {
                 let mut parameter: usize = member.first_child;
@@ -6636,7 +6638,7 @@ impl ScalarLowering {
         // provisional U32 layout for a payload enum declared later in source.
         while declaration != 0 && declaration < self.node_count {
             let node: AstNode = unsafe{*(self.nodes+declaration)};
-            if node.kind == AstKind::StructDecl || node.kind == AstKind::EnumDecl {
+            if native_record_declaration(node.kind) || node.kind == AstKind::EnumDecl {
                 if count >= 64 { return self.reject(declaration); }
                 let mut prior: usize = 0;
                 while prior < count {
@@ -6659,7 +6661,7 @@ impl ScalarLowering {
                 let mut slot: usize = 0;
                 while slot < count {
                     let index: usize = declarations[slot];let node: AstNode = unsafe{*(self.nodes+index)};
-                    let record: bool = node.kind == AstKind::StructDecl;
+                    let record: bool = native_record_declaration(node.kind);
                     if completed[slot] == 0 && ((phase == 0 && record) || (phase == 1 && !record))
                         && self.layout_declaration_ready(index,module_index) {
                         if record {
@@ -6702,6 +6704,14 @@ impl ScalarLowering {
             if f_node.kind == AstKind::FieldDecl {
                 if self.field_total_count >= 256 { return self.reject(f_scan); }
                 let f_idx: usize = self.field_total_count;
+                if decl_node.kind == AstKind::MeshDecl {
+                    let mut prior: usize = self.struct_field_starts[s_id] as usize;
+                    while prior < f_idx {
+                        if self.source_name_equals(self.field_name_offsets[prior],self.field_name_lens[prior],
+                            f_node.str_offset,f_node.str_len) { return self.reject_match(f_scan,15); }
+                        prior = prior+1;
+                    }
+                }
                 self.field_name_offsets[f_idx] = f_node.str_offset;
                 self.field_name_lens[f_idx] = f_node.str_len;
                 self.field_type_refs[f_idx] = f_node.first_child;
@@ -6729,6 +6739,7 @@ impl ScalarLowering {
                 } else if f_type == TargetTypeTag::U8 || f_type == TargetTypeTag::I8 || f_type == TargetTypeTag::Bool {
                     f_sz = 1;
                 }
+                if decl_node.kind == AstKind::MeshDecl && f_type == TargetTypeTag::Usize { f_sz = 8; }
                 let mut f_alignment: u32 = f_sz;
                 let field_type_node: AstNode = unsafe { *(self.nodes + f_node.first_child) };
                 if field_type_node.str_len != 0 && unsafe { *(self.source + field_type_node.str_offset) } == 91 {
@@ -6762,6 +6773,14 @@ impl ScalarLowering {
                     self.field_type_tags[f_idx] = TargetTypeTag::Aggregate as u32;
                 }
                 if f_alignment == 0 { return self.reject(f_scan); }
+                if decl_node.kind == AstKind::MeshDecl && field_type_node.next_sibling != 0 {
+                    let request: usize = field_type_node.next_sibling;
+                    let alignment: u64 = self.array_repeat_count(request);
+                    if alignment == 0 || alignment > 8 || (alignment & (alignment-1)) != 0 {
+                        return self.reject_match(request,14);
+                    }
+                    if alignment as u32 > f_alignment { f_alignment = alignment as u32; }
+                }
                 // Packed records keep each field's full storage but suppress
                 // inter-field and trailing padding on the x86-64 profile.
                 if decl_node.int_value == 1 { f_alignment = 1; }
@@ -10900,9 +10919,8 @@ pub fn lower_scalar_module(
         }
         let function_node: AstNode = unsafe { *(lowering.nodes + function_index) };
         if function_node.kind == AstKind::Import
-            || function_node.kind == AstKind::StructDecl
+            || native_record_declaration(function_node.kind)
             || function_node.kind == AstKind::EnumDecl
-            || function_node.kind == AstKind::MeshDecl
             || function_node.kind == AstKind::LetStmt
             || function_node.kind == AstKind::MouldBlock {
             function_index = function_node.next_sibling;

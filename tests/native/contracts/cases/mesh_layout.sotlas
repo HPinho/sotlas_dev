@@ -1,0 +1,29 @@
+module mesh_layout;
+
+mesh Frame {
+    tag: u8;
+    value: u16 align(2 * FIELD_ALIGNMENT);
+    cursor: usize align(2);
+}
+
+const FIELD_ALIGNMENT: u32 = 4;
+
+mould {
+    probe field_offset!(Frame, tag) == 0;
+    probe field_offset!(Frame, value) == 8;
+    probe field_offset!(Frame, cursor) == 16;
+    probe align_of::<Frame>() == 8;
+    probe span_of::<Frame>() == 24;
+    probe stride_of::<Frame>() == 24;
+}
+
+pub fn main_entry() -> u32 {
+    let mut frame: Frame = Frame{tag: 1, value: 42, cursor: 0x1_0000_0000};
+    let base: *mut Frame = unsafe { (&mut frame) as *mut Frame };
+    let field: *mut u16 = unsafe { (&mut frame.value) as *mut u16 };
+    let start: usize = unsafe { base as usize };
+    let address: usize = unsafe { field as usize };
+    if address - start != field_offset!(Frame, value) || address % 8 != 0 { return 1; }
+    if unsafe { *field } != 42 || frame.cursor != 0x1_0000_0000 { return 2; }
+    return 0;
+}

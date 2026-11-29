@@ -1,0 +1,5 @@
+module mesh_duplicate_field;
+
+mesh Invalid { value: u8; value: u16 align(8); }
+
+pub fn main_entry() -> u32 { return 0; }

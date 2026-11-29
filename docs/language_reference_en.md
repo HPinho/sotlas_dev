@@ -155,6 +155,7 @@ Sotlas defines direct hardware intrinsics for lock-free and multi-core systems p
 - `probe <condition>, <message>;`: Hardware assert that raises an architectural trap if the condition is false.
 - `mould { ... }`: Module-level [compile-time assertions](native_mould.md) for constants and type layouts.
 - `comptime (expression)`: [Evaluate a scalar expression](native_comptime.md) during native compilation.
+- `mesh`: [Declare a physical record](native_mesh.md) with field-level alignment.
 - `discern / case`: Exhaustive pattern matching over enums and bit representations.
 
 ```sotlas

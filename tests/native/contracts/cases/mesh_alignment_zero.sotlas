@@ -1,0 +1,5 @@
+module mesh_alignment_zero;
+
+mesh Invalid { value: u8 align(0); }
+
+pub fn main_entry() -> u32 { return 0; }

@@ -147,3 +147,11 @@ reject comptime_dynamic cases/comptime_dynamic.sotlas
 reject comptime_overflow cases/comptime_overflow.sotlas
 reject comptime_dead_capture cases/comptime_dead_capture.sotlas
 syntax comptime_syntax cases/comptime_syntax.sotlas
+pass mesh_layout cases/mesh_layout.sotlas
+pass mesh_storage cases/mesh_storage.sotlas
+reject mesh_alignment_zero cases/mesh_alignment_zero.sotlas
+reject mesh_alignment_nonpower cases/mesh_alignment_nonpower.sotlas
+reject mesh_alignment_large cases/mesh_alignment_large.sotlas
+reject mesh_alignment_dynamic cases/mesh_alignment_dynamic.sotlas
+reject mesh_duplicate_field cases/mesh_duplicate_field.sotlas
+syntax mesh_alignment_syntax cases/mesh_alignment_syntax.sotlas

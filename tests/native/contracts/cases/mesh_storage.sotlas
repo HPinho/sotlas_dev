@@ -1,0 +1,26 @@
+module mesh_storage;
+
+mesh Cell {
+    kind: u8;
+    code: u16 align(8);
+}
+
+struct Table { pub count: u8; pub cells: [Cell; 2]; }
+
+static mut marker: u8 = 1;
+static mut table: Table = Table{count: 2, cells: [Cell{kind: 4, code: 20}, Cell{kind: 5, code: 22}]};
+
+mould {
+    probe span_of::<Cell>() == 16;
+    probe field_offset!(Table, cells) == 8;
+    probe span_of::<Table>() == 40;
+}
+
+pub fn main_entry() -> u32 {
+    let code: *mut u16 = unsafe { (&mut table.cells[1].code) as *mut u16 };
+    let address: usize = unsafe { code as usize };
+    if address % 8 != 0 || unsafe { *code } != 22 { return 1; }
+    unsafe { *code = 42; }
+    if table.cells[0].code != 20 || table.cells[1].code != 42 || marker != 1 { return 2; }
+    return 0;
+}
