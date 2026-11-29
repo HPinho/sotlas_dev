@@ -1,0 +1,8 @@
+module comptime_dead_capture;
+
+fn check(limit: u32) -> u32 {
+    return 0;
+    let ignored: u32 = comptime (limit + 1);
+}
+
+pub fn main_entry() -> u32 { return check(0); }

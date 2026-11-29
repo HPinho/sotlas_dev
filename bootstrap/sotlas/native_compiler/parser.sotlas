@@ -1582,6 +1582,17 @@ impl Parser {
 
     pub fn parse_primary_expression(mut self: &mut Self) -> usize {
         let tok: Token = self.current();
+        if tok.kind == TokenKind::KwComptime {
+            self.advance();
+            self.expect(TokenKind::OpenParen);
+            if self.error_count != 0 { return 0; }
+            let expression: usize = self.alloc_node(AstKind::ExprComptime,tok.span);
+            let operand: usize = self.parse_expression();
+            self.expect(TokenKind::CloseParen);
+            if expression == 0 || operand == 0 || self.error_count != 0
+                || !self.append_child(expression,operand) { return 0; }
+            return expression;
+        }
         if tok.kind == TokenKind::Ident {
             let mut layout: i64 = 0;
             if self.token_word(tok,"span_of",7) { layout=1; }

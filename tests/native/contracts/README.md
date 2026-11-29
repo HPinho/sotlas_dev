@@ -145,4 +145,6 @@ variants, guards, payloads and invalid selectors or variants. Six `pulse`
 cases cover all fence orders, default syntax, cleanup and malformed
 statements. Seven `mould` cases cover module constants and layout checks,
 false or non-constant assertions, non-boolean predicates and invalid
-block statements. The suite has 141 contracts.
+block statements. Seven `comptime` cases exercise constant expressions,
+layouts, nested evaluation, runtime captures, overflow and required
+parentheses. The suite has 148 contracts.

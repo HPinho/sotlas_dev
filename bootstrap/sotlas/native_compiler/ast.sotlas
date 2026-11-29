@@ -64,7 +64,8 @@ pub enum AstKind {
     QuenchStmt = 59,
     PatternWildcard = 60,
     PulseStmt = 61,
-    MouldBlock = 62
+    MouldBlock = 62,
+    ExprComptime = 63
 }
 
 pub struct AstNode {

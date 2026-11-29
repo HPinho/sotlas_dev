@@ -3843,6 +3843,9 @@ impl Sema {
             return 0;
         }
         let expression: AstNode = unsafe { *(nodes + expression_index) };
+        if expression.kind == AstKind::ExprComptime {
+            return self.infer_expression_type_ref(nodes,node_count,expression.first_child,source,source_len);
+        }
         if expression.kind == AstKind::TryExpr {
             let record: usize = self.native_try_record(nodes,node_count,expression.first_child,source,source_len);
             return self.native_try_field(nodes,node_count,record,true,source,source_len);

@@ -1,0 +1,8 @@
+module comptime_dynamic;
+
+fn read() -> bool { return true; }
+
+pub fn main_entry() -> u32 {
+    if comptime (true || read()) { return 0; }
+    return 1;
+}

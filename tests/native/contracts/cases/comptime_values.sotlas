@@ -1,0 +1,13 @@
+module comptime_values;
+
+const BASE: u32 = comptime (6 * 7);
+
+pub fn main_entry() -> u32 {
+    let choice = comptime (BASE == 42);
+    let integer: u32 = comptime (comptime (BASE - 2) + 2);
+    let fraction: f64 = comptime (1.5 + 0.5);
+    let mask = comptime ((1 << 4) | 3);
+    if !choice || integer != 42 || fraction != 2.0 || mask != 19 { return 1; }
+    if comptime (false) { return 2; }
+    return 0;
+}

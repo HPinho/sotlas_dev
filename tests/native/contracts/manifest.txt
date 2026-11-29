@@ -140,3 +140,10 @@ reject mould_call cases/mould_call.sotlas
 reject mould_runtime_value cases/mould_runtime_value.sotlas
 reject mould_type cases/mould_type.sotlas
 syntax mould_statement cases/mould_statement.sotlas
+pass comptime_values cases/comptime_values.sotlas
+pass comptime_layout cases/comptime_layout.sotlas
+reject comptime_shadow cases/comptime_shadow.sotlas
+reject comptime_dynamic cases/comptime_dynamic.sotlas
+reject comptime_overflow cases/comptime_overflow.sotlas
+reject comptime_dead_capture cases/comptime_dead_capture.sotlas
+syntax comptime_syntax cases/comptime_syntax.sotlas

@@ -1,0 +1,14 @@
+module comptime_layout;
+
+struct Header { pub length: u32; pub flags: u32; }
+
+const WIDTH: u64 = comptime (span_of::<Header>() + 2);
+
+mould { probe comptime (WIDTH == 10); }
+
+fn width() -> u64 { return comptime (WIDTH + 1); }
+
+pub fn main_entry() -> u32 {
+    if width() != 11 { return 1; }
+    return 0;
+}

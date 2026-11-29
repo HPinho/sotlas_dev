@@ -176,6 +176,13 @@ if target_instruction_metadata_valid(instruction){return 4;}return 42;''')
         self.assertEqual(checked.read_bytes(), plain.read_bytes())
         self.execute(checked)
 
+    def test_comptime_arithmetic_emits_the_same_object_as_a_literal(self):
+        body = 'pub fn main_entry()->u32{let value:u32=VALUE;while value!=42{return 1;}return value;}'
+        plain = self.compile('sv851_comptime_literal', body.replace('VALUE', '42'))
+        folded = self.compile('sv851_comptime_folded', body.replace('VALUE', 'comptime (6 * 7)'))
+        self.assertEqual(folded.read_bytes(), plain.read_bytes())
+        self.execute(folded)
+
     def test_ir_rejects_unknown_function_flags(self):
         self.ir('sv851_function_flags','''if target_function_flags_valid(128)
 || !target_function_flags_valid(TARGET_FLAG_SYSTEM) || !target_function_flags_valid(0){return 1;}return 42;''')

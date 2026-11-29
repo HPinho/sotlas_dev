@@ -419,6 +419,7 @@ pub fn native_match_error_text(reason: u32) -> *const u8 {
     if reason == 10 { return "unknown or mismatched enum variant in discern"; }
     if reason == 11 { return "static mould assertion failed"; }
     if reason == 12 { return "mould probe requires a constant boolean condition"; }
+    if reason == 13 { return "comptime requires a constant scalar expression"; }
     return "unsupported native form";
 }
 
@@ -724,8 +725,11 @@ impl ScalarLowering {
         if node.kind == AstKind::ExprLiteral || node.kind == AstKind::ExprPath || node.kind == AstKind::ExprLayout { return true; }
         if node.kind == AstKind::ExprIdent {
             let mut sem: Sema = Sema::new();
-            return self.find_module_const(node.str_offset, node.str_len) >= 0
-                || sem.source_slice_equals(self.source, self.source_len, node.str_offset, node.str_len, "null", 4);
+            if self.find_module_const(node.str_offset,node.str_len) < 0 {
+                return sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"null",4);
+            }
+            let binding: usize = sem.find_visible_binding(self.nodes,self.node_count,index,self.source,self.source_len);
+            return binding == 0 || self.module_let_is_const(unsafe { *(self.nodes+binding) });
         }
         if node.kind == AstKind::ExprCast {
             let value: usize = node.first_child;
@@ -734,7 +738,7 @@ impl ScalarLowering {
             return typ != 0 && typ < self.node_count && unsafe { (*(self.nodes + typ)).kind } == AstKind::TypeRef
                 && unsafe { (*(self.nodes + typ)).next_sibling } == 0;
         }
-        if node.kind == AstKind::UnsafeExpr {
+        if node.kind == AstKind::UnsafeExpr || node.kind == AstKind::ExprComptime {
             return node.first_child != 0 && node.first_child < self.node_count
                 && unsafe { (*(self.nodes + node.first_child)).next_sibling } == 0
                 && self.constant_shape_valid(node.first_child, depth + 1);
@@ -3000,6 +3004,28 @@ impl ScalarLowering {
             return TARGET_VALUE_NONE;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
+        if expression.kind == AstKind::ExprComptime {
+            let mut typ: TargetTypeTag = type_tag;
+            if typ == TargetTypeTag::Invalid {
+                typ = self.condition_expression_type(expression_index,first_parameter,parameter_count);
+            }
+            if self.constant_evaluation {
+                if !target_type_is_integer(typ) && !target_type_is_float(typ) && typ != TargetTypeTag::Bool { return 0; }
+                return self.lower_expression(expression.first_child,typ,0,0);
+            }
+            let mut bits: u64 = 0;
+            if (!target_type_is_integer(typ) && !target_type_is_float(typ) && typ != TargetTypeTag::Bool)
+                || !self.constant_literal_bits(expression.first_child,typ,&mut bits) {
+                if self.error_node == 0 { self.error_node=expression_index; self.error_reason=13; }
+                return 0;
+            }
+            let result: u32 = self.append_value(typ,0,0);
+            let mut opcode: TargetOpcode = TargetOpcode::ConstInt;
+            if target_type_is_float(typ) { opcode=TargetOpcode::ConstFloat; }
+            if result == 0 || !self.append_instruction(opcode,result,typ,0,0,expression_index) { return 0; }
+            unsafe { (*(self.instructions+self.instruction_count-1)).immediate_bits=bits; }
+            return result;
+        }
         if expression.kind == AstKind::ExprLayout {
             if type_tag != TargetTypeTag::Invalid && type_tag != TargetTypeTag::U64 { return 0; }
             let mut bits: u64 = 0;
@@ -4787,6 +4813,24 @@ impl ScalarLowering {
             return TargetTypeTag::Invalid;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
+        if expression.kind == AstKind::ExprComptime {
+            let child: usize = expression.first_child;
+            if child == 0 || child >= self.node_count { return TargetTypeTag::Invalid; }
+            let value: AstNode = unsafe { *(self.nodes+child) };
+            if (value.kind == AstKind::ExprBinary && ((value.int_value >= 86 && value.int_value <= 91)
+                || value.int_value == 110 || value.int_value == 111))
+                || (value.kind == AstKind::ExprUnary && value.int_value == 98) { return TargetTypeTag::Bool; }
+            let typ: TargetTypeTag = self.condition_expression_type(child,first_parameter,parameter_count);
+            if typ != TargetTypeTag::Invalid { return typ; }
+            if self.match_float_literal(child,0) { return TargetTypeTag::F64; }
+            let sem: Sema = Sema::new();
+            if value.kind == AstKind::ExprLiteral
+                && (sem.source_slice_equals(self.source,self.source_len,value.str_offset,value.str_len,"true",4)
+                    || sem.source_slice_equals(self.source,self.source_len,value.str_offset,value.str_len,"false",5)) {
+                return TargetTypeTag::Bool;
+            }
+            return TargetTypeTag::U32;
+        }
         if expression.kind == AstKind::ExprLayout || expression.kind == AstKind::ExprBitAccess { return TargetTypeTag::U64; }
         if expression.kind == AstKind::ExprArrayLength { return TargetTypeTag::U32; }
         if self.payload_record(expression_index) != 0 { return TargetTypeTag::Pointer; }
@@ -5005,7 +5049,8 @@ impl ScalarLowering {
             || expression.kind == AstKind::UnsafeExpr
             || expression.kind == AstKind::ExprCall || expression.kind == AstKind::ExprLiteral
             || expression.kind == AstKind::ExprFieldAccess || expression.kind == AstKind::ExprIndex
-            || expression.kind == AstKind::ExprConditional || expression.kind == AstKind::ExprMatch || expression.kind == AstKind::TryExpr) {
+            || expression.kind == AstKind::ExprConditional || expression.kind == AstKind::ExprMatch
+            || expression.kind == AstKind::ExprComptime || expression.kind == AstKind::TryExpr) {
             let result: u32 = self.lower_expression(
                 expression_index, TargetTypeTag::Bool, first_parameter, parameter_count
             );
@@ -7356,7 +7401,7 @@ impl ScalarLowering {
             if node.kind == AstKind::FnDecl { break; }
             if node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
                 || node.kind == AstKind::GateStmt || node.kind == AstKind::QuenchStmt
-                || node.kind == AstKind::PulseStmt { return true; }
+                || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime { return true; }
             if node.kind == AstKind::AssignStmt && node.int_value != 0 { return true; }
             if node.kind == AstKind::ExprIdent && self.global_record_id(i) != 0 { needs_cfg=true; }
             let mut signed_narrow: bool = false;
@@ -10662,6 +10707,14 @@ pub fn lower_scalar_module(
             return lowering.reject(lowering.const_literal_nodes[constant_slot]);
         }
         constant_slot = constant_slot + 1;
+    }
+    let mut compile_time_index: usize = 1;
+    while compile_time_index < lowering.node_count {
+        let node: AstNode = unsafe { *(lowering.nodes+compile_time_index) };
+        if node.kind == AstKind::ExprComptime && !lowering.constant_shape_valid(compile_time_index,0) {
+            return lowering.reject_match(compile_time_index,13);
+        }
+        compile_time_index = compile_time_index+1;
     }
     // Evaluate assertions against the completed layouts and constant table.
     // The constant evaluator restores its scratch instructions and values.
