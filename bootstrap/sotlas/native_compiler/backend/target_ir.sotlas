@@ -94,7 +94,10 @@ pub enum TargetOpcode {
     PulseFence = 46,
     AtomicCompareExchange = 47,
     AtomicLoad = 48,
-    AtomicStore = 49
+    AtomicStore = 49,
+    AtomicExchange = 50,
+    AtomicAdd = 51,
+    AtomicSub = 52
 }
 
 pub struct TargetSourceSlice {
@@ -574,7 +577,11 @@ pub fn target_type_is_return(type_tag: TargetTypeTag) -> bool {
 
 pub fn target_opcode_is_valid(opcode: TargetOpcode) -> bool {
     let code: u32=opcode as u32;
-    return code >= 1 && code <= TargetOpcode::AtomicStore as u32;
+    return code >= 1 && code <= TargetOpcode::AtomicSub as u32;
+}
+
+pub fn target_atomic_update(opcode: TargetOpcode) -> bool {
+    return opcode == TargetOpcode::AtomicExchange || opcode == TargetOpcode::AtomicAdd || opcode == TargetOpcode::AtomicSub;
 }
 
 pub fn target_function_flags_valid(flags: u32) -> bool {
@@ -620,7 +627,8 @@ pub fn target_instruction_metadata_valid(instruction: TargetInstruction) -> bool
         || instruction.opcode == TargetOpcode::FloatNeg || instruction.opcode == TargetOpcode::NumericCast
         || instruction.opcode == TargetOpcode::ByteSwap64 || instruction.opcode == TargetOpcode::Probe
         || instruction.opcode == TargetOpcode::QuenchFence || instruction.opcode == TargetOpcode::AtomicCompareExchange
-        || instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore {
+        || instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore
+        || target_atomic_update(instruction.opcode) {
         return instruction.flags == 0 && instruction.immediate_bits == 0
             && instruction.symbol.offset == 0 && instruction.symbol.length == 0
             && instruction.phi_input_count == 0 && instruction.target_count == 0;
@@ -1070,14 +1078,16 @@ pub fn target_module_validate_cfg(
                     let operand: TargetOperand = unsafe { *(operands + instruction.first_operand) };
                     if !target_value_matches(values, target_section.value_count,
                         operand.value_id, instruction.type_tag) { return false; }
-                } else if instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore {
+                } else if instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore
+                    || target_atomic_update(instruction.opcode) {
                     let typ: TargetTypeTag = instruction.type_tag;
                     if typ != TargetTypeTag::U32 && typ != TargetTypeTag::U64 { return false; }
                     let load: bool = instruction.opcode == TargetOpcode::AtomicLoad;
                     if load {
                         if instruction.operand_count != 1 || instruction.result_value == TARGET_VALUE_NONE { return false; }
                     } else {
-                        if instruction.operand_count != 2 || instruction.result_value != TARGET_VALUE_NONE { return false; }
+                        let store: bool = instruction.opcode == TargetOpcode::AtomicStore;
+                        if instruction.operand_count != 2 || (instruction.result_value == TARGET_VALUE_NONE) != store { return false; }
                         let value: TargetOperand = unsafe { *(operands+instruction.first_operand+1) };
                         if !target_value_matches(values,target_section.value_count,value.value_id,typ) { return false; }
                     }

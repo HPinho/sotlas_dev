@@ -1,0 +1,21 @@
+module atomic_updates_u32;
+
+fn swap(address: *mut u32, next: u32) -> u32 {
+    return unsafe { __atomic_exchange_u32(address, next) };
+}
+
+pub fn main_entry() -> u32 {
+    let mut cell: u32 = 0x8000_0000;
+    let address: *mut u32 = unsafe { (&mut cell) as *mut u32 };
+    let old = swap(address, 0xFFFF_FFFF);
+    if old != 0x8000_0000 || cell != 0xFFFF_FFFF { return 1; }
+    let before_add = unsafe { __atomic_add_u32(address, 1) };
+    if before_add != 0xFFFF_FFFF || cell != 0 { return 2; }
+    let before_sub = unsafe { __atomic_sub_u32(address, 1) };
+    if before_sub != 0 || cell != 0xFFFF_FFFF { return 3; }
+    if unsafe { __atomic_cmpxchg_u32(address, 0, 7) } != 0xFFFF_FFFF || cell != 0xFFFF_FFFF { return 4; }
+    if unsafe { __atomic_cmpxchg_u32(address, 0xFFFF_FFFF, 7) } != 0xFFFF_FFFF || cell != 7 { return 5; }
+    unsafe { __atomic_exchange_u32(address, 3); }
+    if cell != 3 { return 6; }
+    return 0;
+}

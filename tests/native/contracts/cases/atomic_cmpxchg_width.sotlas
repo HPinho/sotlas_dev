@@ -1,0 +1,7 @@
+module atomic_cmpxchg_width;
+
+fn update(address: *mut u64) -> u32 {
+    return unsafe { __atomic_cmpxchg_u32(address, 0, 1) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

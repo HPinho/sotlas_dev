@@ -1,0 +1,7 @@
+module atomic_update_readonly;
+
+fn update(address: *const u32) -> u32 {
+    return unsafe { __atomic_exchange_u32(address, 1) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

@@ -1,0 +1,7 @@
+module atomic_update_value;
+
+fn update(address: *mut u64, value: u32) -> u64 {
+    return unsafe { __atomic_sub_u64(address, value) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

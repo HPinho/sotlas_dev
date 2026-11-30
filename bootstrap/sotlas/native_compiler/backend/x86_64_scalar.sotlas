@@ -2501,12 +2501,14 @@ pub fn emit_elf64_module_object(
                     if !target_type_is_float(source_type) || source_type == result_type
                         || !append_object_float_slot(output, capacity, &mut code, operand.value_id - slot_base, source_type, 90)
                         || !append_object_float_slot(output, capacity, &mut code, instruction.result_value - slot_base, result_type, 17) { return false; }
-                } else if instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore {
+                } else if instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore
+                    || target_atomic_update(instruction.opcode) {
                     let typ: TargetTypeTag = instruction.type_tag;
                     let load: bool = instruction.opcode == TargetOpcode::AtomicLoad;
+                    let store: bool = instruction.opcode == TargetOpcode::AtomicStore;
                     if typ != TargetTypeTag::U32 && typ != TargetTypeTag::U64 { return false; }
-                    if (load && (instruction.operand_count != 1 || result_type != typ))
-                        || (!load && (instruction.operand_count != 2 || instruction.result_value != TARGET_VALUE_NONE)) { return false; }
+                    if (load && instruction.operand_count != 1) || (!load && instruction.operand_count != 2)
+                        || (store && instruction.result_value != TARGET_VALUE_NONE) || (!store && result_type != typ) { return false; }
                     let address: TargetOperand = unsafe { *(operands+instruction.first_operand) };
                     if object_value_type(values,ir.value_count,address.value_id) != TargetTypeTag::Pointer
                         || !append_object_atomic_address(output,capacity,&mut code,address.value_id-slot_base,typ) { return false; }
@@ -2517,10 +2519,24 @@ pub fn emit_elf64_module_object(
                             || !append_object_slot_load_typed(output,capacity,&mut code,value.value_id-slot_base,typ) { return false; }
                         operation = 135; // XCHG [RCX], accumulator is implicitly locked.
                     }
+                    let subtract: bool = instruction.opcode == TargetOpcode::AtomicSub;
+                    let arithmetic: bool = instruction.opcode == TargetOpcode::AtomicAdd || subtract;
+                    if subtract {
+                        // NEG the input in its own width so XADD subtracts modulo 2^width.
+                        if typ == TargetTypeTag::U64 && !append_object_byte(output,capacity,&mut code,72) { return false; }
+                        if !append_object_byte(output,capacity,&mut code,247)
+                            || !append_object_byte(output,capacity,&mut code,216) { return false; }
+                    }
+                    if arithmetic && !append_object_byte(output,capacity,&mut code,240) { return false; }
                     if typ == TargetTypeTag::U64 && !append_object_byte(output,capacity,&mut code,72) { return false; }
+                    if arithmetic {
+                        // LOCK XADD [RCX], accumulator returns the prior word in the accumulator.
+                        if !append_object_byte(output,capacity,&mut code,15) { return false; }
+                        operation = 193;
+                    }
                     if !append_object_byte(output,capacity,&mut code,operation)
                         || !append_object_byte(output,capacity,&mut code,1) { return false; }
-                    if load && !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,typ) { return false; }
+                    if !store && !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,typ) { return false; }
                 } else if instruction.opcode == TargetOpcode::AtomicCompareExchange {
                     let typ: TargetTypeTag = instruction.type_tag;
                     if instruction.operand_count != 3 || result_type != typ

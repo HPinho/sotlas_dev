@@ -3054,14 +3054,15 @@ impl ScalarLowering {
         return TargetTypeTag::Invalid;
     }
 
-    pub fn lower_pivot(mut self: &mut Self, index: usize, address: usize, expected_type: TargetTypeTag,
+    pub fn lower_pivot(mut self: &mut Self, index: usize, expression: AstNode, expected_type: TargetTypeTag,
         first_parameter: usize, parameter_count: usize) -> u32 {
+        let address: usize = expression.first_child;
         if address == 0 || address >= self.node_count || self.constant_evaluation { return 0; }
         let expected: usize = unsafe { (*(self.nodes+address)).next_sibling };
         if expected == 0 || expected >= self.node_count { return 0; }
         let desired: usize = unsafe { (*(self.nodes+expected)).next_sibling };
         if desired == 0 || desired >= self.node_count { return 0; }
-        let typ: TargetTypeTag = self.atomic_pointee_type(address,true);
+        let typ: TargetTypeTag = self.atomic_access_type(expression);
         if typ == TargetTypeTag::Invalid || (expected_type != TargetTypeTag::Invalid && expected_type != typ) {
             if self.error_node == 0 { self.error_node=index; self.error_reason=16; }
             return 0;
@@ -3084,23 +3085,36 @@ impl ScalarLowering {
     }
 
     pub fn atomic_access_type(self: &Self, expression: AstNode) -> TargetTypeTag {
-        let typ: TargetTypeTag = self.atomic_pointee_type(expression.first_child,expression.kind == AstKind::ExprAtomicStore);
+        let typ: TargetTypeTag = self.atomic_pointee_type(expression.first_child,expression.kind != AstKind::ExprAtomicLoad);
+        if expression.kind == AstKind::ExprPivot && expression.int_value == 0 { return typ; }
         if (expression.int_value == 32 && typ == TargetTypeTag::U32)
             || (expression.int_value == 64 && typ == TargetTypeTag::U64) { return typ; }
         return TargetTypeTag::Invalid;
     }
 
-    pub fn lower_atomic_load(mut self: &mut Self, index: usize, expression: AstNode, expected: TargetTypeTag,
+    pub fn lower_atomic_value(mut self: &mut Self, index: usize, expression: AstNode, expected: TargetTypeTag,
         first_parameter: usize, parameter_count: usize) -> u32 {
         let typ: TargetTypeTag = self.atomic_access_type(expression);
         if self.constant_evaluation || typ == TargetTypeTag::Invalid
             || (expected != TargetTypeTag::Invalid && expected != typ) { return 0; }
         let address: u32 = self.lower_expression(expression.first_child,TargetTypeTag::Pointer,first_parameter,parameter_count);
         if address == 0 || unsafe { (*(self.values+address as usize-1)).type_tag } != TargetTypeTag::Pointer { return 0; }
+        let mut value: u32 = 0;
+        let mut count: u32 = 1;
+        let mut opcode: TargetOpcode = TargetOpcode::AtomicLoad;
+        if native_atomic_update(expression.kind) {
+            let argument: usize = unsafe { (*(self.nodes+expression.first_child)).next_sibling };
+            value = self.lower_expression(argument,typ,first_parameter,parameter_count);
+            if value == 0 || unsafe { (*(self.values+value as usize-1)).type_tag } != typ { return 0; }
+            count = 2;
+            opcode = TargetOpcode::AtomicExchange;
+            if expression.kind == AstKind::ExprAtomicAdd { opcode = TargetOpcode::AtomicAdd; }
+            if expression.kind == AstKind::ExprAtomicSub { opcode = TargetOpcode::AtomicSub; }
+        }
         let first: u32 = self.operand_count as u32;
         let result: u32 = self.append_value(typ,0,0);
-        if result == 0 || !self.append_operand(address)
-            || !self.append_instruction(TargetOpcode::AtomicLoad,result,typ,first,1,index) { return 0; }
+        if result == 0 || !self.append_operand(address) || (count == 2 && !self.append_operand(value))
+            || !self.append_instruction(opcode,result,typ,first,count,index) { return 0; }
         return result;
     }
 
@@ -3117,10 +3131,10 @@ impl ScalarLowering {
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
         if expression.kind == AstKind::ExprPivot {
-            return self.lower_pivot(expression_index,expression.first_child,type_tag,first_parameter,parameter_count);
+            return self.lower_pivot(expression_index,expression,type_tag,first_parameter,parameter_count);
         }
-        if expression.kind == AstKind::ExprAtomicLoad {
-            return self.lower_atomic_load(expression_index,expression,type_tag,first_parameter,parameter_count);
+        if expression.kind == AstKind::ExprAtomicLoad || native_atomic_update(expression.kind) {
+            return self.lower_atomic_value(expression_index,expression,type_tag,first_parameter,parameter_count);
         }
         if expression.kind == AstKind::ExprComptime {
             let mut typ: TargetTypeTag = type_tag;
@@ -4919,8 +4933,9 @@ impl ScalarLowering {
             return TargetTypeTag::Invalid;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
-        if expression.kind == AstKind::ExprPivot { return self.atomic_pointee_type(expression.first_child,true); }
-        if expression.kind == AstKind::ExprAtomicLoad { return self.atomic_access_type(expression); }
+        if native_atomic_expression(expression.kind) && expression.kind != AstKind::ExprAtomicStore {
+            return self.atomic_access_type(expression);
+        }
         if expression.kind == AstKind::ExprComptime {
             let child: usize = expression.first_child;
             if child == 0 || child >= self.node_count { return TargetTypeTag::Invalid; }
@@ -7940,10 +7955,10 @@ impl ScalarLowering {
     pub fn cfg_simple(mut self: &mut Self, index: usize, first_parameter: usize, parameter_count: usize) -> bool {
         let stmt: AstNode = unsafe { *(self.nodes + index) };
         if stmt.kind == AstKind::ExprPivot {
-            return self.lower_pivot(index,stmt.first_child,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0;
+            return self.lower_pivot(index,stmt,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0;
         }
-        if stmt.kind == AstKind::ExprAtomicLoad {
-            return self.lower_atomic_load(index,stmt,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0;
+        if stmt.kind == AstKind::ExprAtomicLoad || native_atomic_update(stmt.kind) {
+            return self.lower_atomic_value(index,stmt,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0;
         }
         if stmt.kind == AstKind::ExprAtomicStore {
             let typ: TargetTypeTag = self.atomic_access_type(stmt);

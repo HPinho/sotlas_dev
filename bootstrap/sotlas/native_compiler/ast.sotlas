@@ -68,7 +68,10 @@ pub enum AstKind {
     ExprComptime = 63,
     ExprPivot = 64,
     ExprAtomicLoad = 65,
-    ExprAtomicStore = 66
+    ExprAtomicStore = 66,
+    ExprAtomicExchange = 67,
+    ExprAtomicAdd = 68,
+    ExprAtomicSub = 69
 }
 
 pub fn native_record_declaration(kind: AstKind) -> bool {
@@ -76,7 +79,12 @@ pub fn native_record_declaration(kind: AstKind) -> bool {
 }
 
 pub fn native_atomic_expression(kind: AstKind) -> bool {
-    return kind == AstKind::ExprPivot || kind == AstKind::ExprAtomicLoad || kind == AstKind::ExprAtomicStore;
+    return kind == AstKind::ExprPivot || kind == AstKind::ExprAtomicLoad || kind == AstKind::ExprAtomicStore
+        || native_atomic_update(kind);
+}
+
+pub fn native_atomic_update(kind: AstKind) -> bool {
+    return kind == AstKind::ExprAtomicExchange || kind == AstKind::ExprAtomicAdd || kind == AstKind::ExprAtomicSub;
 }
 
 pub struct AstNode {

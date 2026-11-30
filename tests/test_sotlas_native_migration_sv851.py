@@ -147,7 +147,10 @@ if target_opcode_is_valid(invalid) || !target_opcode_is_valid(TargetOpcode::Poin
     || !target_opcode_is_valid(TargetOpcode::PulseFence)
     || !target_opcode_is_valid(TargetOpcode::AtomicCompareExchange)
     || !target_opcode_is_valid(TargetOpcode::AtomicLoad)
-    || !target_opcode_is_valid(TargetOpcode::AtomicStore){return 1;}return 42;''')
+    || !target_opcode_is_valid(TargetOpcode::AtomicStore)
+    || !target_opcode_is_valid(TargetOpcode::AtomicExchange)
+    || !target_opcode_is_valid(TargetOpcode::AtomicAdd)
+    || !target_opcode_is_valid(TargetOpcode::AtomicSub){return 1;}return 42;''')
 
     def test_atomic_access_uses_aligned_loads_and_locked_memory_stores(self):
         obj = self.compile('sv851_atomic_access', '''fn read32(p:*const u32)->u32{return unsafe{__atomic_load_u32(p)};}
@@ -160,6 +163,23 @@ pub fn main_entry()->u32{return 42;}''')
         self.assertIn(bytes.fromhex('f6 c1 07 74 02 0f 0b 48 8b 01'), data)
         self.assertEqual(data.count(bytes.fromhex('87 01')), 2)
         self.assertEqual(data.count(bytes.fromhex('48 87 01')), 1)
+        self.execute(obj)
+
+    def test_atomic_updates_use_locked_instructions_and_negate_at_word_width(self):
+        obj = self.compile('sv851_atomic_updates', '''fn exchange32(p:*mut u32,v:u32)->u32{return unsafe{__atomic_exchange_u32(p,v)};}
+fn exchange64(p:*mut u64,v:u64)->u64{return unsafe{__atomic_exchange_u64(p,v)};}
+fn add32(p:*mut u32,v:u32)->u32{return unsafe{__atomic_add_u32(p,v)};}
+fn add64(p:*mut u64,v:u64)->u64{return unsafe{__atomic_add_u64(p,v)};}
+fn sub32(p:*mut u32,v:u32)->u32{return unsafe{__atomic_sub_u32(p,v)};}
+fn sub64(p:*mut u64,v:u64)->u64{return unsafe{__atomic_sub_u64(p,v)};}
+pub fn main_entry()->u32{return 42;}''')
+        data = obj.read_bytes()
+        self.assertEqual(data.count(bytes.fromhex('87 01')), 2)
+        self.assertEqual(data.count(bytes.fromhex('48 87 01')), 1)
+        self.assertEqual(data.count(bytes.fromhex('f0 0f c1 01')), 2)
+        self.assertEqual(data.count(bytes.fromhex('f0 48 0f c1 01')), 2)
+        self.assertIn(bytes.fromhex('f7 d8 f0 0f c1 01'), data)
+        self.assertIn(bytes.fromhex('48 f7 d8 f0 48 0f c1 01'), data)
         self.execute(obj)
 
     def test_pivot_uses_locked_cmpxchg_at_both_widths(self):

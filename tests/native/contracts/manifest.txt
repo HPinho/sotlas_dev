@@ -180,3 +180,13 @@ reject atomic_store_const cases/atomic_store_const.sotlas
 reject atomic_access_width cases/atomic_access_width.sotlas
 reject atomic_store_value cases/atomic_store_value.sotlas
 reject atomic_store_result cases/atomic_store_result.sotlas
+pass atomic_updates_u32 cases/atomic_updates_u32.sotlas
+pass atomic_updates_u64 cases/atomic_updates_u64.sotlas
+trap atomic_exchange_unaligned cases/atomic_exchange_unaligned.sotlas
+trap atomic_add_unaligned cases/atomic_add_unaligned.sotlas
+trap atomic_sub_unaligned cases/atomic_sub_unaligned.sotlas
+reject atomic_update_unsafe cases/atomic_update_unsafe.sotlas
+reject atomic_update_readonly cases/atomic_update_readonly.sotlas
+reject atomic_cmpxchg_width cases/atomic_cmpxchg_width.sotlas
+reject atomic_update_value cases/atomic_update_value.sotlas
+syntax atomic_update_arity cases/atomic_update_arity.sotlas

@@ -1622,6 +1622,14 @@ impl Parser {
             if self.token_word(tok,"__atomic_load_u64",17) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicLoad,64,1); }
             if self.token_word(tok,"__atomic_store_u32",18) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicStore,32,2); }
             if self.token_word(tok,"__atomic_store_u64",18) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicStore,64,2); }
+            if self.token_word(tok,"__atomic_exchange_u32",21) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicExchange,32,2); }
+            if self.token_word(tok,"__atomic_exchange_u64",21) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicExchange,64,2); }
+            if self.token_word(tok,"__atomic_add_u32",16) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicAdd,32,2); }
+            if self.token_word(tok,"__atomic_add_u64",16) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicAdd,64,2); }
+            if self.token_word(tok,"__atomic_sub_u32",16) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicSub,32,2); }
+            if self.token_word(tok,"__atomic_sub_u64",16) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicSub,64,2); }
+            if self.token_word(tok,"__atomic_cmpxchg_u32",20) { return self.parse_atomic_expression(tok,AstKind::ExprPivot,32,3); }
+            if self.token_word(tok,"__atomic_cmpxchg_u64",20) { return self.parse_atomic_expression(tok,AstKind::ExprPivot,64,3); }
         }
         if tok.kind == TokenKind::KwComptime {
             self.advance();

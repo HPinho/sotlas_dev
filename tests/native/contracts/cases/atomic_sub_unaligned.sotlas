@@ -1,0 +1,7 @@
+module atomic_sub_unaligned;
+
+pub fn main_entry() -> u32 {
+    let address: *mut u64 = unsafe { 4 as *mut u64 };
+    unsafe { __atomic_sub_u64(address, 1); }
+    return 0;
+}

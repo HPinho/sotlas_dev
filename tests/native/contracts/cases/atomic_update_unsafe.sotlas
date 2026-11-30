@@ -1,0 +1,7 @@
+module atomic_update_unsafe;
+
+fn update(address: *mut u32) -> u32 {
+    return __atomic_add_u32(address, 1);
+}
+
+pub fn main_entry() -> u32 { return 0; }
