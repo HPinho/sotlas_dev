@@ -1,0 +1,61 @@
+module sotlas::runtime::owned_buffer;
+
+// A bounded, single-threaded pool. Handles carry no address. An occupied slot
+// is returned to the pool only after its bytes have been erased.
+static mut buffer_bytes: [u8;128] = 0;
+static mut buffer_generations: [u64;4] = 0;
+static mut buffer_lengths: [usize;4] = 0;
+
+pub struct NativeOwnedBuffer { slot:usize; generation:u64; length:usize; }
+pub enum NativeBufferError { Size, Exhausted }
+pub enum NativeBufferResult { Ok(NativeOwnedBuffer), Err(NativeBufferError) }
+
+pub fn native_owned_buffer_open(length:usize)->NativeBufferResult {
+    if length==0 || length>32 { return NativeBufferResult::Err(NativeBufferError::Size); }
+    let mut slot:usize=0;
+    while slot<4 {
+        let generation:u64=unsafe{buffer_generations[slot]};
+        if unsafe{buffer_lengths[slot]}==0 && generation<18446744073709551615 {
+            unsafe {
+                buffer_generations[slot]=generation+1;
+                buffer_lengths[slot]=length;
+            }
+            return NativeBufferResult::Ok(NativeOwnedBuffer{slot:slot,generation:generation+1,length:length});
+        }
+        slot+=1;
+    }
+    return NativeBufferResult::Err(NativeBufferError::Exhausted);
+}
+
+fn native_owned_buffer_live(buffer:direct NativeOwnedBuffer)->bool {
+    if buffer.slot>=4 || buffer.length==0 || buffer.generation==0 { return false; }
+    let slot:usize=buffer.slot;
+    return unsafe{buffer_lengths[slot]}==buffer.length && unsafe{buffer_generations[slot]}==buffer.generation;
+}
+
+pub fn native_owned_buffer_write(buffer:direct NativeOwnedBuffer,index:usize,byte:u8)->bool {
+    if !native_owned_buffer_live(buffer) || index>=buffer.length { return false; }
+    let offset:usize=buffer.slot*32+index;
+    unsafe { buffer_bytes[offset]=byte; }
+    return true;
+}
+
+pub enum NativeBufferRead { Value(u8), Invalid }
+
+pub fn native_owned_buffer_read(buffer:direct NativeOwnedBuffer,index:usize)->NativeBufferRead {
+    if !native_owned_buffer_live(buffer) || index>=buffer.length { return NativeBufferRead::Invalid; }
+    let offset:usize=buffer.slot*32+index;
+    let value:u8=unsafe{buffer_bytes[offset]};
+    return NativeBufferRead::Value(value);
+}
+
+pub fn native_owned_buffer_close(buffer:sole NativeOwnedBuffer)->void {
+    if !native_owned_buffer_live(buffer) { return; }
+    let slot:usize=buffer.slot;
+    let mut index:usize=0;
+    while index<buffer.length {
+        unsafe { buffer_bytes[slot*32+index]=0; }
+        index+=1;
+    }
+    unsafe { buffer_lengths[slot]=0; }
+}

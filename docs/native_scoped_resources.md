@@ -68,6 +68,54 @@ storage. Every independently registered handle must own a real strong
 claim. Manual closing without detachment creates a stale scope entry;
 a checked rewind then rejects rather than partly destroying the rest.
 
+## Compiler-managed acquisitions
+
+Use `using release let` to attach cleanup to an initialized, immutable
+`sole` binding. The named function must consume that binding and return
+`void`. Inside the scope, reads and existing `direct`/`whisper` borrows are
+available. Moving, returning, reassigning or manually consuming the binding
+is rejected while cleanup is scheduled.
+
+```sotlas
+import sotlas::runtime::owned_buffer::*;
+
+enum FillResult { Ok(u32), Err(NativeBufferError) }
+
+fn fill(size:usize)->FillResult {
+    using native_owned_buffer_close let buffer:sole NativeOwnedBuffer =
+        native_owned_buffer_open(size)?;
+    if !native_owned_buffer_write(buffer,0,42) {
+        return FillResult::Err(NativeBufferError::Size);
+    }
+    return FillResult::Ok(42);
+}
+```
+
+The compiler registers cleanup after a successful initializer. On `Err`
+from the initializer, `?` propagates the error and runs earlier cleanups.
+On a later return or `?`, it saves the return value or error before
+cleanup. Normal block exit, loop backedges, `break` and `continue` use
+the same LIFO order as `defer`. Each registered function is called once for
+its initialized binding on those paths.
+
+The buffer API in `runtime/native/owned_buffer.sotlas` owns four reusable
+slots of up to 32 bytes each. Opening a buffer returns a concrete
+`NativeBufferResult`. The `Ok` payload is a generation-checked handle.
+Closing clears the bytes and makes the slot reusable. Bounds failures
+produce a boolean failure or `NativeBufferRead::Invalid`. The pool is
+single-threaded and never returns a raw pointer. It returns `Size` or
+`Exhausted` when allocation is rejected.
+
+The compiler schedules release for `using` bindings and runs it on the
+language control-flow exits listed above. Use the scope form when acquiring
+a buffer to have the compiler manage its release.
+
+The [native contract](../tests/native/contracts/cases/owned_buffer_cleanup.sotlas)
+counts cleanup calls on successful return, explicit error, `?`, failed or
+partial initialization, normal scope exit and loop exits. It also checks
+that reopening a released buffer sees cleared bytes and that exhaustion
+releases the four live buffers in reverse acquisition order.
+
 ## Validation and negative boundaries
 
 Fifteen cross-platform native tests cover table initialization,
@@ -165,9 +213,8 @@ before releasing any handle, including invalid entries before the rewind mark.
 The new batch API validates both scopes before moving registrations and preserves
 their reverse-order cleanup behavior. Enrollment and cleanup remain explicit.
 
-- Compiler-synthesized exactly-once cleanup/drop glue for a frozen
-  resource-bearing language subset, including partial initialization
-  and branch/return/error paths
+- Implicit destruction of resource-bearing aggregates and result values
+  beyond the compiler-managed `using` binding
 - General `sole`/`direct`/`whisper` lifetime and escape proofs,
   shared ownership ARC integration and multi-threaded reference counting
 - Typed, separately compiled modules and ownership/effect/capability

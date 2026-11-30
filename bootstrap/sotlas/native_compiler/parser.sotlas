@@ -497,6 +497,42 @@ impl Parser {
         return true;
     }
 
+    pub fn using_statement(self: &Self) -> bool {
+        let token: Token = self.current();
+        return token.kind == TokenKind::Ident && self.cursor+2 < self.token_count
+            && self.token_word(token,"using",5)
+            && unsafe{(*(self.tokens+self.cursor+1)).kind} == TokenKind::Ident
+            && unsafe{(*(self.tokens+self.cursor+2)).kind} == TokenKind::KwLet;
+    }
+
+    // Put the registration after the initializer. A failed postfix `?`
+    // leaves the scope before the new binding has a cleanup to run.
+    pub fn append_using_statement(mut self: &mut Self, block: usize) -> bool {
+        let marker: Token = self.advance();
+        let release: Token = self.advance();
+        let binding: usize = self.parse_statement();
+        if binding == 0 { return false; }
+        let local: AstNode = unsafe{*(self.nodes+binding)};
+        let typ: usize = local.first_child;
+        if local.int_value != 0 || typ == 0
+            || unsafe{(*(self.nodes+typ)).kind} != AstKind::TypeRef
+            || unsafe{(*(self.nodes+typ)).int_value} != 1
+            || unsafe{(*(self.nodes+typ)).next_sibling} == 0 { self.reject_current(); return false; }
+        let cleanup: usize = self.alloc_node(AstKind::DeferStmt,marker.span);
+        let call: usize = self.alloc_node(AstKind::ExprCall,release.span);
+        let callee: usize = self.alloc_text_node(AstKind::ExprIdent,release);
+        let argument: usize = self.alloc_node(AstKind::ExprIdent,local.span);
+        if cleanup == 0 || call == 0 || callee == 0 || argument == 0 { return false; }
+        unsafe {
+            (*(self.nodes+cleanup)).int_value=1;
+            (*(self.nodes+argument)).str_offset=local.str_offset;
+            (*(self.nodes+argument)).str_len=local.str_len;
+        }
+        return self.append_child(call,callee) && self.append_child(call,argument)
+            && self.append_child(cleanup,call) && self.append_child(block,binding)
+            && self.append_child(block,cleanup);
+    }
+
     pub fn parse_block(mut self: &mut Self) -> usize {
         let open_tok: Token = self.current();
         if !self.match_token(TokenKind::OpenBrace) {
@@ -510,6 +546,10 @@ impl Parser {
         }
 
         while !self.is_at_end() && !self.match_token(TokenKind::CloseBrace) {
+            if self.using_statement() {
+                if !self.append_using_statement(block_node) { return 0; }
+                continue;
+            }
             let before: usize = self.cursor;
             let stmt_node: usize = self.parse_statement();
             if stmt_node == 0 {
@@ -1868,6 +1908,10 @@ impl Parser {
         let block: usize = self.alloc_node(AstKind::MatchValueBlock,open.span);
         if block == 0 { return 0; }
         while !self.is_at_end() && !self.match_token(TokenKind::CloseBrace) {
+            if self.using_statement() {
+                if !self.append_using_statement(block) { return 0; }
+                continue;
+            }
             let token: Token = self.current();
             let mut statement: usize = 0;
             if token.kind == TokenKind::KwLet || token.kind == TokenKind::KwVar

@@ -1,0 +1,96 @@
+module owned_buffer_cleanup;
+import sotlas::runtime::owned_buffer::*;
+
+static mut calls:[u32;1]=0;
+static mut order:[u32;1]=0;
+enum WorkStep { Ok, Err(NativeBufferError) }
+enum Work { Err(NativeBufferError)=17, Ok(u32)=10 }
+
+fn release(buffer:sole NativeOwnedBuffer)->void {
+    unsafe { calls[0]=calls[0]+1; }
+    native_owned_buffer_close(buffer);
+}
+
+fn release_tagged(buffer:sole NativeOwnedBuffer)->void {
+    let tag:NativeBufferRead=native_owned_buffer_read(buffer,0);
+    match tag {
+        NativeBufferRead::Value(value) => { unsafe { order[0]=order[0]*10+value as u32; } },
+        NativeBufferRead::Invalid => { unsafe { order[0]=99; } }
+    }
+    native_owned_buffer_close(buffer);
+}
+
+fn step(fail:bool)->WorkStep {
+    if fail { return WorkStep::Err(NativeBufferError::Exhausted); }
+    return WorkStep::Ok;
+}
+
+fn work(size:usize, fail:bool, early:bool)->Work {
+    using release let buffer:sole NativeOwnedBuffer=native_owned_buffer_open(size)?;
+    if !native_owned_buffer_write(buffer,0,42) { return Work::Err(NativeBufferError::Size); }
+    if early { return Work::Err(NativeBufferError::Exhausted); }
+    step(fail)?;
+    let byte:NativeBufferRead=native_owned_buffer_read(buffer,0);
+    match byte {
+        NativeBufferRead::Value(value) => { return Work::Ok(value as u32); },
+        NativeBufferRead::Invalid => { return Work::Err(NativeBufferError::Size); }
+    }
+}
+
+fn scope_exits()->Work {
+    let mut turn:u32=0;
+    while turn<3 {
+        using release let buffer:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+        if !native_owned_buffer_write(buffer,0,90) { return Work::Err(NativeBufferError::Size); }
+        turn+=1;
+        if turn==1 { continue; }
+        if turn==3 { break; }
+    }
+    {
+        using release let reopened:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+        let byte:NativeBufferRead=native_owned_buffer_read(reopened,0);
+        match byte {
+            NativeBufferRead::Value(value) => { if value!=0 { return Work::Err(NativeBufferError::Size); } },
+            NativeBufferRead::Invalid => { return Work::Err(NativeBufferError::Size); }
+        }
+    }
+    return Work::Ok(42);
+}
+
+fn partial_acquisition()->Work {
+    using release let first:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    using release let second:sole NativeOwnedBuffer=native_owned_buffer_open(0)?;
+    return Work::Ok(0);
+}
+
+fn resource_limit()->Work {
+    using release_tagged let first:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    using release_tagged let second:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    using release_tagged let third:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    using release_tagged let fourth:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    if !native_owned_buffer_write(first,0,1) || !native_owned_buffer_write(second,0,2)
+        || !native_owned_buffer_write(third,0,3) || !native_owned_buffer_write(fourth,0,4) {
+        return Work::Err(NativeBufferError::Size);
+    }
+    using release_tagged let excess:sole NativeOwnedBuffer=native_owned_buffer_open(4)?;
+    return Work::Ok(0);
+}
+
+fn expected(result:Work, success:bool, value:u32)->bool {
+    match result {
+        Work::Ok(number) => { return success && number==value; },
+        Work::Err(error) => { return !success && error as u32==value; }
+    }
+}
+
+pub fn main_entry()->u32 {
+    if !expected(work(4,false,false),true,42) || unsafe{calls[0]}!=1 { return 1; }
+    if !expected(work(4,false,true),false,1) || unsafe{calls[0]}!=2 { return 2; }
+    if !expected(work(4,true,false),false,1) || unsafe{calls[0]}!=3 { return 3; }
+    if !expected(work(0,false,false),false,0) || unsafe{calls[0]}!=3 { return 4; }
+    if !expected(scope_exits(),true,42) || unsafe{calls[0]}!=7 { return 5; }
+    if !expected(partial_acquisition(),false,0) || unsafe{calls[0]}!=8 { return 6; }
+    if !expected(resource_limit(),false,1) || unsafe{order[0]}!=4321 { return 7; }
+    if !expected(resource_limit(),false,1) || unsafe{order[0]}!=43214321 { return 8; }
+    return 0;
+}

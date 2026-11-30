@@ -77,10 +77,13 @@ profile and cannot serve as a `?` operand or propagation destination.
 
 Different scalar widths, signedness or nominal error declarations are rejected,
 even if their layouts happen to match. There is no error constructor invocation,
-coercion, trait-based conversion or generic Result instantiation. Resource and
-pointer payloads, qualified result bindings, extra variants and propagation
-inside defer remain rejected. Fabricated invalid source tags remain outside
-the native contract.
+coercion, trait-based conversion or generic Result instantiation. Payloads
+must still be POD. A POD resource handle can be acquired through a
+[compiler-managed binding](native_scoped_resources.md#compiler-managed-acquisitions)
+that schedules cleanup of the extracted `sole` value. Pointer payloads,
+qualified result bindings, extra variants and propagation inside defer
+remain rejected. Fabricated invalid source tags remain outside the native
+contract.
 
 Conversion is specific to postfix `?`. Ordinary bindings and copies of these
 aggregate results require the same nominal type. This delivery also closes a local-copy hole:

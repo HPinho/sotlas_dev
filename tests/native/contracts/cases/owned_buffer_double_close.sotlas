@@ -1,0 +1,9 @@
+module owned_buffer_double_close;
+
+struct Ticket { value:u32; }
+fn close(ticket:sole Ticket)->void { }
+pub fn main_entry()->u32 {
+    using close let ticket:sole Ticket=Ticket{value:42};
+    close(ticket);
+    return 0;
+}

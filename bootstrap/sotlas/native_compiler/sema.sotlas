@@ -5790,13 +5790,30 @@ impl NativeOwnershipCheck {
         while slot < self.count { self.deferred[slot] = reservations[slot]; slot = slot+1; }
         return result;
     }
+
+    pub fn reserve_using_cleanup(mut self: &mut Self, call: usize) -> bool {
+        let callee: usize = unsafe{(*(self.nodes+call)).first_child};
+        let argument: usize = unsafe{(*(self.nodes+callee)).next_sibling};
+        let owner: usize = self.slot(argument);
+        if owner >= self.count || self.domains[owner] != 1 || self.states[owner] != 1
+            || self.deferred[owner] != 0 || !self.deferred_void_cleanup(call) { return self.fail_reason(call,5); }
+        if !self.expression(call,false,0) { return false; }
+        if self.states[owner] != 2 { return self.fail_reason(call,5); }
+        // The scheduled call is the sole consumer. Until exit, the binding
+        // remains available to read and borrow, with moves blocked by its reservation.
+        self.states[owner]=1;
+        self.deferred[owner]=1;
+        return true;
+    }
     pub fn sequence_inner(mut self: &mut Self, first: usize, depth: usize) -> i64 {
         if depth >= 64 { self.error_node = first; return 0; }
         let mut index: usize = first;
         while index != 0 {
             if index >= self.node_count { self.error_node = index; return 0; }
             let node: AstNode = unsafe { *(self.nodes + index) };
-            if node.kind == AstKind::DeferStmt {
+            if node.kind == AstKind::DeferStmt && node.int_value == 1 {
+                if !self.reserve_using_cleanup(node.first_child) { return 0; }
+            } else if node.kind == AstKind::DeferStmt {
                 if !self.defer_ownership_free(node.first_child,0) {
                     if node.first_child == 0 || node.first_child >= self.node_count {
                         self.fail_reason(index,5); return 0;

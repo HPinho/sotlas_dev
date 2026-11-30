@@ -73,6 +73,10 @@ reject byte_view_reserved_symbol cases/byte_view_reserved_symbol.sotlas
 reject byte_view_mutable cases/byte_view_mutable.sotlas
 pass csv_borrowed_fields cases/csv_borrowed_fields.sotlas
 pass csv_borrowed_parity cases/csv_borrowed_parity.sotlas
+pass owned_buffer_cleanup cases/owned_buffer_cleanup.sotlas
+reject owned_buffer_move cases/owned_buffer_move.sotlas
+reject owned_buffer_double_close cases/owned_buffer_double_close.sotlas
+reject owned_buffer_bad_cleanup cases/owned_buffer_bad_cleanup.sotlas
 pass csv_writer_values cases/csv_writer_values.sotlas
 pass csv_writer_reject cases/csv_writer_reject.sotlas
 pass csv_roundtrip cases/csv_roundtrip.sotlas
