@@ -152,4 +152,6 @@ nested arrays and static storage, and invalid alignments or fields. The
 suite also checks `pivot` at both native widths, including successful
 and failed exchanges, misalignment traps and invalid operands. Eight static
 address cases cover scalar reads and writes, local shadowing and rejected
-casts. The suite has 172 contracts.
+casts. Nine atomic access cases cover 32- and 64-bit loads and stores,
+misalignment traps, and invalid pointers, widths and values. The suite
+has 181 contracts.

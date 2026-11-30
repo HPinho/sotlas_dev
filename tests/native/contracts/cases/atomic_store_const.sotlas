@@ -1,0 +1,7 @@
+module atomic_store_const;
+
+fn store(address: *const u32) -> void {
+    unsafe { __atomic_store_u32(address, 42); }
+}
+
+pub fn main_entry() -> u32 { return 0; }

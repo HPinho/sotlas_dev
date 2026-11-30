@@ -15,6 +15,7 @@ The address can come from [a named mutable scalar static](native_static_addresse
 The native x86-64 backend emits `LOCK CMPXCHG`. An unaligned address
 traps before the memory operation. The caller supplies live, writable
 storage and coordinates access to shared memory.
+The same storage can be accessed with [native atomic loads and stores](native_atomic_access.md).
 
 The [native contracts](../tests/native/contracts/manifest.txt) check
 success, failure and rejected uses. The

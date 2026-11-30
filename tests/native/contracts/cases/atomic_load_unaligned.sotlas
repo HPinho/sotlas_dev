@@ -1,0 +1,6 @@
+module atomic_load_unaligned;
+
+pub fn main_entry() -> u32 {
+    let address: *const u32 = unsafe { 1 as *const u32 };
+    return unsafe { __atomic_load_u32(address) };
+}

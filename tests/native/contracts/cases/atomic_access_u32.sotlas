@@ -1,0 +1,14 @@
+module atomic_access_u32;
+
+static input: u32 = 42;
+static mut counter: u32 = 0;
+
+pub fn main_entry() -> u32 {
+    let source: *const u32 = unsafe { (&input) as *const u32 };
+    let destination: *mut u32 = unsafe { (&mut counter) as *mut u32 };
+    let value = unsafe { __atomic_load_u32(source) };
+    unsafe { __atomic_store_u32(destination, value); }
+    if unsafe { __atomic_load_u32(destination) } != 42 { return 1; }
+    if unsafe { pivot(destination, 42, 7) } != 42 || counter != 7 { return 2; }
+    return 0;
+}

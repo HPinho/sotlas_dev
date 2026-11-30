@@ -1,0 +1,15 @@
+module atomic_access_u64;
+
+fn exchange(address: *mut u64, value: u64) -> u64 {
+    let before: u64 = unsafe { __atomic_load_u64(address) };
+    unsafe { __atomic_store_u64(address, value); }
+    return before;
+}
+
+pub fn main_entry() -> u32 {
+    let mut value: u64 = 0x1_0000_0007;
+    let address: *mut u64 = unsafe { (&mut value) as *mut u64 };
+    if exchange(address, 0x2_0000_002A) != 0x1_0000_0007 { return 1; }
+    if unsafe { __atomic_load_u64(address) } != 0x2_0000_002A || value != 0x2_0000_002A { return 2; }
+    return 0;
+}

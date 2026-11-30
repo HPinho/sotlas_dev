@@ -171,3 +171,12 @@ reject static_address_immutable cases/static_address_immutable.sotlas
 reject static_address_shared cases/static_address_shared.sotlas
 reject static_address_width cases/static_address_width.sotlas
 reject static_address_const cases/static_address_const.sotlas
+pass atomic_access_u32 cases/atomic_access_u32.sotlas
+pass atomic_access_u64 cases/atomic_access_u64.sotlas
+trap atomic_load_unaligned cases/atomic_load_unaligned.sotlas
+trap atomic_store_unaligned cases/atomic_store_unaligned.sotlas
+reject atomic_access_unsafe cases/atomic_access_unsafe.sotlas
+reject atomic_store_const cases/atomic_store_const.sotlas
+reject atomic_access_width cases/atomic_access_width.sotlas
+reject atomic_store_value cases/atomic_store_value.sotlas
+reject atomic_store_result cases/atomic_store_result.sotlas

@@ -66,11 +66,17 @@ pub enum AstKind {
     PulseStmt = 61,
     MouldBlock = 62,
     ExprComptime = 63,
-    ExprPivot = 64
+    ExprPivot = 64,
+    ExprAtomicLoad = 65,
+    ExprAtomicStore = 66
 }
 
 pub fn native_record_declaration(kind: AstKind) -> bool {
     return kind == AstKind::StructDecl || kind == AstKind::MeshDecl;
+}
+
+pub fn native_atomic_expression(kind: AstKind) -> bool {
+    return kind == AstKind::ExprPivot || kind == AstKind::ExprAtomicLoad || kind == AstKind::ExprAtomicStore;
 }
 
 pub struct AstNode {

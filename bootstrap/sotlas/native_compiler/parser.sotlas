@@ -1594,25 +1594,34 @@ impl Parser {
         return self.parse_statement();
     }
 
+    pub fn parse_atomic_expression(mut self: &mut Self, tok: Token, kind: AstKind, width: i64, arity: usize) -> usize {
+        self.advance();
+        self.advance();
+        let expression: usize = self.alloc_node(kind,tok.span);
+        if expression == 0 { return 0; }
+        unsafe { (*(self.nodes+expression)).int_value=width; }
+        let mut argument: usize = 0;
+        while argument < arity {
+            if argument != 0 { self.expect(TokenKind::Comma); }
+            if self.error_count != 0 { return 0; }
+            let value: usize = self.parse_expression();
+            if value == 0 || !self.append_child(expression,value) { return 0; }
+            argument = argument+1;
+        }
+        self.expect(TokenKind::CloseParen);
+        if self.error_count != 0 { return 0; }
+        return expression;
+    }
+
     pub fn parse_primary_expression(mut self: &mut Self) -> usize {
         let tok: Token = self.current();
-        if tok.kind == TokenKind::Ident && self.token_word(tok,"pivot",5)
-            && self.cursor+1 < self.token_count && unsafe { (*(self.tokens+self.cursor+1)).kind } == TokenKind::OpenParen {
-            self.advance();
-            self.advance();
-            let expression: usize = self.alloc_node(AstKind::ExprPivot,tok.span);
-            if expression == 0 { return 0; }
-            let mut argument: usize = 0;
-            while argument < 3 {
-                if argument != 0 { self.expect(TokenKind::Comma); }
-                if self.error_count != 0 { return 0; }
-                let value: usize = self.parse_expression();
-                if value == 0 || !self.append_child(expression,value) { return 0; }
-                argument = argument+1;
-            }
-            self.expect(TokenKind::CloseParen);
-            if self.error_count != 0 { return 0; }
-            return expression;
+        if tok.kind == TokenKind::Ident && self.cursor+1 < self.token_count
+            && unsafe { (*(self.tokens+self.cursor+1)).kind } == TokenKind::OpenParen {
+            if self.token_word(tok,"pivot",5) { return self.parse_atomic_expression(tok,AstKind::ExprPivot,0,3); }
+            if self.token_word(tok,"__atomic_load_u32",17) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicLoad,32,1); }
+            if self.token_word(tok,"__atomic_load_u64",17) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicLoad,64,1); }
+            if self.token_word(tok,"__atomic_store_u32",18) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicStore,32,2); }
+            if self.token_word(tok,"__atomic_store_u64",18) { return self.parse_atomic_expression(tok,AstKind::ExprAtomicStore,64,2); }
         }
         if tok.kind == TokenKind::KwComptime {
             self.advance();

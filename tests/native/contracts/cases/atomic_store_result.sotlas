@@ -1,0 +1,7 @@
+module atomic_store_result;
+
+fn store(address: *mut u32) -> u32 {
+    return unsafe { __atomic_store_u32(address, 42) };
+}
+
+pub fn main_entry() -> u32 { return 0; }

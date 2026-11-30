@@ -1751,6 +1751,21 @@ fn object_block_offset(
     return block_count;
 }
 
+fn append_object_atomic_address(output: *mut u8, capacity: usize, length: &mut usize,
+    address: u32, typ: TargetTypeTag) -> bool {
+    let mut mask: u8 = 3;
+    if typ == TargetTypeTag::U64 { mask = 7; }
+    // RCX holds the address. Trap before touching unaligned storage.
+    return append_object_slot_load_ptr_rcx(output,capacity,length,address)
+        && append_object_byte(output,capacity,length,246)
+        && append_object_byte(output,capacity,length,193)
+        && append_object_byte(output,capacity,length,mask)
+        && append_object_byte(output,capacity,length,116)
+        && append_object_byte(output,capacity,length,2)
+        && append_object_byte(output,capacity,length,15)
+        && append_object_byte(output,capacity,length,11);
+}
+
 fn object_value_type(values: *const TargetValue, value_count: u32, value_id: u32) -> TargetTypeTag {
     if values == null || value_id == 0 || value_id > value_count { return TargetTypeTag::Invalid; }
     let value: TargetValue = unsafe { *(values + value_id - 1) };
@@ -2486,6 +2501,26 @@ pub fn emit_elf64_module_object(
                     if !target_type_is_float(source_type) || source_type == result_type
                         || !append_object_float_slot(output, capacity, &mut code, operand.value_id - slot_base, source_type, 90)
                         || !append_object_float_slot(output, capacity, &mut code, instruction.result_value - slot_base, result_type, 17) { return false; }
+                } else if instruction.opcode == TargetOpcode::AtomicLoad || instruction.opcode == TargetOpcode::AtomicStore {
+                    let typ: TargetTypeTag = instruction.type_tag;
+                    let load: bool = instruction.opcode == TargetOpcode::AtomicLoad;
+                    if typ != TargetTypeTag::U32 && typ != TargetTypeTag::U64 { return false; }
+                    if (load && (instruction.operand_count != 1 || result_type != typ))
+                        || (!load && (instruction.operand_count != 2 || instruction.result_value != TARGET_VALUE_NONE)) { return false; }
+                    let address: TargetOperand = unsafe { *(operands+instruction.first_operand) };
+                    if object_value_type(values,ir.value_count,address.value_id) != TargetTypeTag::Pointer
+                        || !append_object_atomic_address(output,capacity,&mut code,address.value_id-slot_base,typ) { return false; }
+                    let mut operation: u8 = 139; // MOV accumulator, [RCX]
+                    if !load {
+                        let value: TargetOperand = unsafe { *(operands+instruction.first_operand+1) };
+                        if object_value_type(values,ir.value_count,value.value_id) != typ
+                            || !append_object_slot_load_typed(output,capacity,&mut code,value.value_id-slot_base,typ) { return false; }
+                        operation = 135; // XCHG [RCX], accumulator is implicitly locked.
+                    }
+                    if typ == TargetTypeTag::U64 && !append_object_byte(output,capacity,&mut code,72) { return false; }
+                    if !append_object_byte(output,capacity,&mut code,operation)
+                        || !append_object_byte(output,capacity,&mut code,1) { return false; }
+                    if load && !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,typ) { return false; }
                 } else if instruction.opcode == TargetOpcode::AtomicCompareExchange {
                     let typ: TargetTypeTag = instruction.type_tag;
                     if instruction.operand_count != 3 || result_type != typ
@@ -2496,17 +2531,7 @@ pub fn emit_elf64_module_object(
                     if object_value_type(values,ir.value_count,address.value_id) != TargetTypeTag::Pointer
                         || object_value_type(values,ir.value_count,before.value_id) != typ
                         || object_value_type(values,ir.value_count,after.value_id) != typ { return false; }
-                    let mut mask: u8 = 3;
-                    if typ == TargetTypeTag::U64 { mask = 7; }
-                    // RCX holds the address. Trap before touching unaligned storage.
-                    if !append_object_slot_load_ptr_rcx(output,capacity,&mut code,address.value_id-slot_base)
-                        || !append_object_byte(output,capacity,&mut code,246)
-                        || !append_object_byte(output,capacity,&mut code,193)
-                        || !append_object_byte(output,capacity,&mut code,mask)
-                        || !append_object_byte(output,capacity,&mut code,116)
-                        || !append_object_byte(output,capacity,&mut code,2)
-                        || !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,11) { return false; }
+                    if !append_object_atomic_address(output,capacity,&mut code,address.value_id-slot_base,typ) { return false; }
                     // RDX is the replacement, RAX is the comparison and observed value.
                     if !append_object_slot_load_typed(output,capacity,&mut code,after.value_id-slot_base,typ)
                         || !append_object_byte(output,capacity,&mut code,72)

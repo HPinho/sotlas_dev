@@ -1,0 +1,5 @@
+module atomic_access_width;
+
+fn read(address: *const u64) -> u32 { return unsafe { __atomic_load_u32(address) }; }
+
+pub fn main_entry() -> u32 { return 0; }
