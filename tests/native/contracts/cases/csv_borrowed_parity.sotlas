@@ -1,0 +1,57 @@
+module csv_borrowed_parity;
+import sotlas::runtime::csv::*;
+import sotlas::runtime::csv_view::*;
+import sotlas::runtime::text::*;
+
+fn equivalent(bytes:&[u8], source:NativeByteSlice)->bool {
+    let mut raw:NativeCsvReader=native_csv_open(source);
+    let reader:*mut NativeCsvReader=unsafe{(&mut raw) as *mut NativeCsvReader};
+    let mut cursor:CsvViewCursor=csv_view_start();
+    loop {
+        let old:NativeCsvField=native_csv_next(reader);
+        let new:CsvViewNext=csv_view_next(bytes,source.length,cursor);
+        match new {
+            CsvViewNext::End => { return old.status==2; },
+            CsvViewNext::Err(error) => {
+                return old.status==3 && error.kind==CsvViewErrorKind::Syntax
+                    && old.row==error.row && old.column==error.column && old.offset==error.offset;
+            },
+            CsvViewNext::Field(field) => {
+                if old.status!=0 || old.offset!=field.offset || old.row!=field.row
+                    || old.column!=field.column || old.row_end!=field.row_end
+                    || old.quoted!=field.quoted || old.length!=field.decoded_length
+                    || old.raw.length!=field.end-field.start { return false; }
+                let mut position:usize=field.start;
+                while position<field.end {
+                    if bytes[position]!=unsafe{*(old.raw.data+position-field.start)} { return false; }
+                    position+=1;
+                }
+                cursor=field.next;
+            }
+        }
+    }
+    return false;
+}
+
+pub fn main_entry()->u32 {
+    let alphabet:[u8;5]=[97,34,44,13,10];
+    let mut input:[u8;4]=0;
+    let mut code:usize=0;
+    while code<625 {
+        let mut position:usize=0;
+        let mut digits:usize=code;
+        while position<4 {
+            input[position]=alphabet[digits%5];
+            digits=digits/5;
+            position+=1;
+        }
+        let pointer:*const u8=unsafe{input as *const u8};
+        let mut length:usize=0;
+        while length<=4 {
+            if !equivalent(input,native_text_open(pointer,length)) { return 1; }
+            length+=1;
+        }
+        code+=1;
+    }
+    return 0;
+}

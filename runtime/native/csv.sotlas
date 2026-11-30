@@ -13,6 +13,60 @@ pub struct NativeCsvField {
 }
 pub struct NativeCsvDecoded { pub status:u32; pub length:usize; }
 
+pub enum NativeCsvNumberErrorKind { InvalidField, Empty, InvalidDigit, Overflow }
+pub struct NativeCsvNumberError {
+    pub kind:NativeCsvNumberErrorKind; pub row:usize; pub column:usize;
+    pub offset:usize;
+}
+pub enum NativeCsvU64 { Ok(u64), Err(NativeCsvNumberError) }
+
+fn csv_number_error(field:NativeCsvField,kind:NativeCsvNumberErrorKind,
+    offset:usize)->NativeCsvU64 {
+    return NativeCsvU64::Err(NativeCsvNumberError{
+        kind:kind,row:field.row,column:field.column,offset:offset
+    });
+}
+
+// A decimal field needs no decoded buffer. An encoded quote can never
+// represent a decimal digit, including when it is part of a doubled pair.
+pub fn native_csv_parse_u64(field:NativeCsvField)->NativeCsvU64 {
+    let mut start:usize=field.offset;
+    if field.status!=0 || !native_text_valid(field.raw) || field.length>field.raw.length
+        || (!field.quoted && field.length!=field.raw.length) {
+        return csv_number_error(field,NativeCsvNumberErrorKind::InvalidField,start);
+    }
+    if field.quoted {
+        if start==18446744073709551615 {
+            return csv_number_error(field,NativeCsvNumberErrorKind::InvalidField,start);
+        }
+        start+=1;
+    }
+    if field.raw.length>18446744073709551615-start {
+        return csv_number_error(field,NativeCsvNumberErrorKind::InvalidField,field.offset);
+    }
+    if field.raw.length==0 {
+        return csv_number_error(field,NativeCsvNumberErrorKind::Empty,start);
+    }
+    let mut value:u64=0;
+    let mut index:usize=0;
+    while index<field.raw.length {
+        let byte:u8=unsafe{*(field.raw.data+index)};
+        if byte<48 || byte>57 {
+            return csv_number_error(field,NativeCsvNumberErrorKind::InvalidDigit,start+index);
+        }
+        let digit:u64=(byte-48) as u64;
+        if value>1844674407370955161 || (value==1844674407370955161 && digit>5) {
+            return csv_number_error(field,NativeCsvNumberErrorKind::Overflow,start+index);
+        }
+        value=value*10+digit;
+        index+=1;
+    }
+    if field.length!=field.raw.length {
+        return csv_number_error(field,NativeCsvNumberErrorKind::InvalidField,field.offset);
+    }
+    return NativeCsvU64::Ok(value);
+}
+
 fn csv_overlap(a:usize,an:usize,b:usize,bn:usize)->bool {
     return an!=0 && bn!=0 && a<b+bn && b<a+an;
 }

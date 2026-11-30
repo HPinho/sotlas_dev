@@ -1,0 +1,5 @@
+module byte_view_raw_escape;
+fn escape(bytes:&[u8])->*const u8 {
+    return unsafe{(&bytes[0]) as *const u8};
+}
+pub fn main_entry()->u32 { return 0; }

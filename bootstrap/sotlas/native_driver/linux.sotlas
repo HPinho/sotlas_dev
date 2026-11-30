@@ -26,7 +26,7 @@ fn sotlas_linux_unlink(path: *const u8) -> i64;
 static mut driver_source_bytes: [u8; 4194304] = 0;
 static mut driver_tokens: [Token; 524288] = 0;
 static mut driver_nodes: [AstNode; 262144] = 0;
-static mut driver_values: [TargetValue; 131072] = 0;
+static mut driver_values: [TargetValue; 196608] = 0;
 static mut driver_parameters: [TargetParameter; 16384] = 0;
 static mut driver_instructions: [TargetInstruction; 262144] = 0;
 static mut driver_operands: [TargetOperand; 524288] = 0;
@@ -510,7 +510,7 @@ if sema.ownership_error_reason == 8 { return driver_position_error(6,sema.error_
 if sema.ownership_error_reason == 9 { return driver_position_error(6,sema.error_line,sema.error_col,"gate condition cannot consume ownership",39,TokenKind::Error); }
 return driver_position_error(6,sema.error_line,sema.error_col,"semantic error",14,TokenKind::Error); }
     let mut lowering: ScalarLowering = ScalarLowering::new(node_buffer, parser.node_count,
-        source, source_length, unsafe { driver_values as *mut TargetValue }, 131072,
+        source, source_length, unsafe { driver_values as *mut TargetValue }, 196608,
         unsafe { driver_parameters as *mut TargetParameter }, 16384,
         unsafe { driver_instructions as *mut TargetInstruction }, 262144,
         unsafe { driver_operands as *mut TargetOperand }, 524288,

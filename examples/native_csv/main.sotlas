@@ -31,11 +31,14 @@ pub fn main_entry()->u32 {
         if copied.status!=0 || native_csv_writer_field(w,native_text_open(decoded,copied.length))!=0 { return 4; }
         let count:NativeCsvField=native_csv_next(r);
         if count.status!=0 || count.column!=1 || !count.row_end { return 5; }
-        let number:NativeCsvDecoded=native_csv_decode(count,decoded,32);
+        let number:NativeCsvU64=native_csv_parse_u64(count);
         let mut amount:u64=0;
-        if number.status!=0 || !native_text_parse_u64(native_text_open(decoded,number.length),unsafe{(&mut amount) as *mut u64})
-            || amount>18446744073709551615-sum { return 6; }
-        if native_csv_writer_field(w,native_text_open(decoded,number.length))!=0
+        match number {
+            NativeCsvU64::Ok(value) => { amount=value; },
+            NativeCsvU64::Err(error) => { return 6; }
+        }
+        if amount>18446744073709551615-sum { return 6; }
+        if native_csv_writer_field(w,count.raw)!=0
             || native_csv_writer_end_row(w)!=0 { return 7; }
         sum+=amount;records+=1;
     }

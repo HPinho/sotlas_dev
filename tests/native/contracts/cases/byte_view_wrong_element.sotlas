@@ -1,0 +1,6 @@
+module byte_view_wrong_element;
+fn size(bytes:&[u8])->usize { return bytes.length; }
+pub fn main_entry()->u32 {
+    let values:[u16;2]=[1,2];
+    return size(values) as u32;
+}

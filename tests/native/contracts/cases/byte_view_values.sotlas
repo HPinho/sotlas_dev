@@ -1,0 +1,13 @@
+module byte_view_values;
+
+fn at(bytes:&[u8],index:usize)->u8 { return bytes[index]; }
+fn read(bytes:&[u8])->usize {
+    let extent:usize=bytes.length;
+    return extent+at(bytes,extent-1) as usize;
+}
+pub fn main_entry()->u32 {
+    let first:[u8;2]=[10,40];
+    let second:[u8;3]=[9,7,39];
+    if read(first)!=42 || read(second)!=42 { return 1; }
+    return 0;
+}

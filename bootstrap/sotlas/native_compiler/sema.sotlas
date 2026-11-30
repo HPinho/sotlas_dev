@@ -668,6 +668,8 @@ impl Sema {
                 return false;
             }
             let current: AstNode = unsafe { *(nodes + current_index) };
+            if current.str_len >= 19 && self.source_slice_equals(source,source_len,
+                current.str_offset,19,"__sotlas_byte_view_",19) { return self.reject_node(current); }
             let namespace: i64 = self.declaration_namespace(current.kind);
             if namespace != 0 && current.str_len != 0 {
                 let mut previous_index: usize = module_node.first_child;
@@ -782,6 +784,10 @@ impl Sema {
                 if !self.check_control_context(nodes, node_count, node_index) {
                     return false;
                 }
+            }
+            if node.kind == AstKind::TypeRef && self.dynamic_slice_spelling(node,source,source_len) {
+                if !self.byte_view_type(nodes,node_count,node_index,source,source_len)
+                    || !self.byte_view_parameter(nodes,node_count,node_index) { return self.reject_node(node); }
             }
             if node.kind == AstKind::ExprIdent
                 && !self.check_local_reference(
@@ -988,6 +994,132 @@ impl Sema {
         return true;
     }
 
+    pub fn dynamic_slice_spelling(self: &Self, typ: AstNode, source: *const u8, length: usize) -> bool {
+        if typ.str_len < 4 || typ.str_offset >= length || typ.str_len > length-typ.str_offset
+            || unsafe{*(source+typ.str_offset)} != 38 { return false; }
+        let end:usize=typ.str_offset+typ.str_len;
+        let mut position:usize=typ.str_offset+1;
+        while position<end {
+            let byte:u8=unsafe{*(source+position)};
+            if byte != 32 && byte != 9 && byte != 10 && byte != 13 { break; }
+            position+=1;
+        }
+        if position+3<end && self.source_slice_equals(source,length,position,3,"mut",3) {
+            position+=3;
+            while position<end {
+                let byte:u8=unsafe{*(source+position)};
+                if byte != 32 && byte != 9 && byte != 10 && byte != 13 { break; }
+                position+=1;
+            }
+        }
+        if position>=end || unsafe{*(source+position)} != 91 { return false; }
+        while position<end {
+            if unsafe{*(source+position)} == 59 { return false; }
+            position+=1;
+        }
+        return true;
+    }
+
+    pub fn byte_view_type(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> bool {
+        if index == 0 || index >= count { return false; }
+        let typ: AstNode = unsafe { *(nodes+index) };
+        return typ.kind == AstKind::TypeRef && typ.int_value == 0 && typ.str_len >= 5
+            && typ.str_offset < length && unsafe{*(source+typ.str_offset)} == 38
+            && self.source_slice_equals_compact(source,length,typ.str_offset,typ.str_len,"&[u8]",5);
+    }
+
+    pub fn byte_view_binding(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> usize {
+        if index == 0 || index >= count || unsafe{(*(nodes+index)).kind} != AstKind::ExprIdent { return 0; }
+        let binding: usize = self.find_visible_binding(nodes,count,index,source,length);
+        if binding == 0 || unsafe{(*(nodes+binding)).kind} != AstKind::ParamDecl { return 0; }
+        let typ: usize = self.binding_type_ref(nodes,count,binding);
+        if self.byte_view_type(nodes,count,typ,source,length) { return binding; }
+        return 0;
+    }
+
+    pub fn byte_view_parameter(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize) -> bool {
+        let parameter: usize = unsafe{(*(nodes+index)).parent};
+        if parameter == 0 || parameter >= count || unsafe{(*(nodes+parameter)).kind} != AstKind::ParamDecl { return false; }
+        let function: usize = unsafe{(*(nodes+parameter)).parent};
+        if function == 0 || function >= count || unsafe{(*(nodes+function)).kind} != AstKind::FnDecl { return false; }
+        let module_index: usize = unsafe{(*(nodes+function)).parent};
+        if module_index == 0 || module_index >= count || unsafe{(*(nodes+module_index)).kind} != AstKind::Module { return false; }
+        let mut child: usize = unsafe{(*(nodes+function)).first_child};
+        while child != 0 && child < count {
+            if unsafe{(*(nodes+child)).kind} == AstKind::Block { return true; }
+            child=unsafe{(*(nodes+child)).next_sibling};
+        }
+        return false;
+    }
+
+    pub fn check_byte_view_use(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> bool {
+        let parent: usize=unsafe{(*(nodes+index)).parent};
+        if parent == 0 || parent >= count { return false; }
+        let expression: AstNode=unsafe{*(nodes+parent)};
+        if expression.first_child == index {
+            if expression.kind != AstKind::ExprIndex && (expression.kind != AstKind::ExprFieldAccess
+                || !self.source_slice_equals(source,length,expression.str_offset,expression.str_len,"length",6)) { return false; }
+            // A projection is always an rvalue. Do not expose an lvalue to
+            // assignment or address-of (including through an unsafe wrapper).
+            let mut projection: usize=parent;
+            let mut enclosing: usize=expression.parent;
+            while enclosing != 0 && enclosing < count {
+                let use_node: AstNode=unsafe{*(nodes+enclosing)};
+                if use_node.kind == AstKind::UnsafeExpr {
+                    projection=enclosing;enclosing=use_node.parent;continue;
+                }
+                if use_node.first_child == projection && (use_node.kind == AstKind::AssignStmt
+                    || (use_node.kind == AstKind::ExprUnary && use_node.int_value == 92)) { return false; }
+                break;
+            }
+            return true;
+        }
+        if expression.kind != AstKind::ExprCall || expression.first_child == 0
+            || expression.first_child >= count { return false; }
+        let callee: AstNode=unsafe{*(nodes+expression.first_child)};
+        if callee.kind != AstKind::ExprIdent { return false; }
+        let function: usize=self.find_module_function(nodes,count,expression.first_child,source,length);
+        if function == 0 { return false; }
+        let mut parameter: usize=unsafe{(*(nodes+function)).first_child};
+        let mut argument: usize=callee.next_sibling;
+        while parameter != 0 && parameter < count && argument != 0 && argument < count {
+            let node: AstNode=unsafe{*(nodes+parameter)};
+            if node.kind != AstKind::ParamDecl { return false; }
+            if argument == index {
+                return self.byte_view_type(nodes,count,node.first_child,source,length)
+                    && self.byte_view_parameter(nodes,count,node.first_child);
+            }
+            parameter=node.next_sibling;
+            argument=unsafe{(*(nodes+argument)).next_sibling};
+        }
+        return false;
+    }
+
+    pub fn byte_view_array(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> usize {
+        if index == 0 || index >= count || unsafe{(*(nodes+index)).kind} != AstKind::ExprIdent { return 0; }
+        let binding: usize=self.find_visible_binding(nodes,count,index,source,length);
+        if binding == 0 || binding >= count { return 0; }
+        let declaration: AstNode=unsafe{*(nodes+binding)};
+        if declaration.kind != AstKind::ParamDecl {
+            if declaration.kind != AstKind::LetStmt || declaration.parent == 0
+                || declaration.parent >= count || unsafe{(*(nodes+declaration.parent)).kind} != AstKind::Block { return 0; }
+        }
+        let typ_index: usize=self.binding_type_ref(nodes,count,binding);
+        if typ_index == 0 { return 0; }
+        let typ: AstNode=unsafe{*(nodes+typ_index)};
+        if typ.int_value != 0 || typ.str_len < 6
+            || !self.source_slice_equals(source,length,typ.str_offset,3,"[u8",3) { return 0; }
+        let mut end: usize=typ.str_offset+3;
+        while end < typ.str_offset+typ.str_len && unsafe{*(source+end)} == 32 { end+=1; }
+        if end >= typ.str_offset+typ.str_len || unsafe{*(source+end)} != 59 { return 0; }
+        return native_array_count_context(nodes,count,source,length,typ.str_offset,typ.str_len);
+    }
+
     pub fn check_local_reference(
         mut self: &mut Self,
         nodes: *const AstNode,
@@ -1024,9 +1156,15 @@ impl Sema {
                 return false;
             }
         }
-        if self.find_visible_binding(
+        let declaration: usize = self.find_visible_binding(
             nodes, node_count, expression_index, source, source_len
-        ) != 0 {
+        );
+        if declaration != 0 {
+            if unsafe{(*(nodes+declaration)).kind} == AstKind::ParamDecl
+                && self.byte_view_type(nodes,node_count,self.binding_type_ref(nodes,node_count,declaration),source,source_len)
+                && !self.check_byte_view_use(nodes,node_count,expression_index,source,source_len) {
+                return self.reject_node(expression);
+            }
             return true;
         }
         self.error_count = self.error_count + 1;
@@ -3372,6 +3510,9 @@ impl Sema {
         array_type: AstNode,
         element_type: AstNode
     ) -> bool {
+        if self.source_slice_equals_compact(source,source_len,array_type.str_offset,array_type.str_len,"&[u8]",5) {
+            return self.source_slice_equals(source,source_len,element_type.str_offset,element_type.str_len,"u8",2);
+        }
         if source == null || array_type.str_offset > source_len
             || array_type.str_len > source_len - array_type.str_offset
             || array_type.str_len < 4 {
@@ -4216,8 +4357,16 @@ impl Sema {
                 let expected_type: usize = self.binding_type_ref(
                     nodes, node_count, parameter_index
                 );
+                if self.byte_view_type(nodes,node_count,expected_type,source,source_len) {
+                    if callee.kind != AstKind::ExprIdent
+                        || (self.byte_view_binding(nodes,node_count,argument_index,source,source_len) == 0
+                            && self.byte_view_array(nodes,node_count,argument_index,source,source_len) == 0) {
+                        return self.reject_node(argument);
+                    }
+                    parameter_index=parameter.next_sibling;argument_index=argument.next_sibling;continue;
+                }
                 // Check shape and nominal elements before lowering, including
-                // dead calls. The native ABI creates an independent value copy.
+                // dead calls. The native ABI copies array value arguments.
                 if expected_type != 0 && (self.ownership_pod_array(unsafe{*(nodes+expected_type)},source,source_len,nodes,node_count)
                     || self.ownership_record_array(nodes,node_count,expected_type,source,source_len,0)) {
                     if !self.array_value_fits(nodes,node_count,expected_type,argument_index,source,source_len,0) { return self.reject_node(argument); }

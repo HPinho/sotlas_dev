@@ -1,0 +1,60 @@
+module csv_number_fields;
+import sotlas::runtime::csv::*;
+import sotlas::runtime::text::*;
+
+pub fn main_entry()->u32 {
+    let source:NativeByteSlice=native_text_open(
+        "0,\"18446744073709551615\",18446744073709551616\r\n\"\",\"1\"\"2\",+4",59);
+    let mut reader:NativeCsvReader=native_csv_open(source);
+    let cursor:*mut NativeCsvReader=unsafe{(&mut reader) as *mut NativeCsvReader};
+    let zero:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match zero {
+        NativeCsvU64::Ok(value) => { if value!=0 { return 1; } },
+        NativeCsvU64::Err(error) => { return 2; }
+    }
+    let maximum:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match maximum {
+        NativeCsvU64::Ok(value) => { if value!=18446744073709551615 { return 3; } },
+        NativeCsvU64::Err(error) => { return 4; }
+    }
+    let overflow:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match overflow {
+        NativeCsvU64::Ok(value) => { return 5; },
+        NativeCsvU64::Err(error) => {
+            if error.kind!=NativeCsvNumberErrorKind::Overflow || error.row!=0
+                || error.column!=2 || error.offset!=44 { return 6; }
+        }
+    }
+    let empty:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match empty {
+        NativeCsvU64::Ok(value) => { return 7; },
+        NativeCsvU64::Err(error) => {
+            if error.kind!=NativeCsvNumberErrorKind::Empty || error.row!=1
+                || error.column!=0 || error.offset!=48 { return 8; }
+        }
+    }
+    let doubled:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match doubled {
+        NativeCsvU64::Ok(value) => { return 9; },
+        NativeCsvU64::Err(error) => {
+            if error.kind!=NativeCsvNumberErrorKind::InvalidDigit || error.row!=1
+                || error.column!=1 || error.offset!=52 { return 10; }
+        }
+    }
+    let sign:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match sign {
+        NativeCsvU64::Ok(value) => { return 11; },
+        NativeCsvU64::Err(error) => {
+            if error.kind!=NativeCsvNumberErrorKind::InvalidDigit || error.row!=1
+                || error.column!=2 || error.offset!=57 { return 12; }
+        }
+    }
+    let eof:NativeCsvU64=native_csv_parse_u64(native_csv_next(cursor));
+    match eof {
+        NativeCsvU64::Ok(value) => { return 13; },
+        NativeCsvU64::Err(error) => {
+            if error.kind!=NativeCsvNumberErrorKind::InvalidField { return 14; }
+        }
+    }
+    return 0;
+}

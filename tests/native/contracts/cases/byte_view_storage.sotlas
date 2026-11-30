@@ -1,0 +1,9 @@
+module byte_view_storage;
+fn retain(bytes:&[u8])->u32 {
+    let saved=bytes;
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let buffer:[u8;2]=[1,2];
+    return retain(buffer);
+}

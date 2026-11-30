@@ -1,0 +1,6 @@
+module byte_view_bounds;
+fn at(bytes:&[u8], index:usize)->u8 { return bytes[index]; }
+pub fn main_entry()->u32 {
+    let buffer:[u8;2]=[1,2];
+    return at(buffer,2) as u32;
+}

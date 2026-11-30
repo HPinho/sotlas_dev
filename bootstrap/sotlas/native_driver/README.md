@@ -1538,3 +1538,12 @@ limits are unchanged. The larger Windows compiler sources cross the previous
 a native refresh can rebuild the preceding sources with only the driver token
 buffer/lexer bound increased, then use that executable for the current Stage 2/3
 chain. This changes buffer capacity, without adding a C/Python native build step.
+
+## Target IR capacity for checked byte slices
+
+The compiler entry point and all three drivers now reserve 196608 Target IR
+values. The Windows native build with checked slice lowering requires 131188
+entries, above the previous 131072-entry limit. The other arena bounds stay
+the same. An older native seed can be refreshed by rebuilding its existing
+compiler sources with the driver's larger value array and matching lowering
+capacity, then using that executable to rebuild the current sources.

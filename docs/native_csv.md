@@ -51,9 +51,55 @@ decoded into a null pointer with zero capacity. Output capacity, rather than
 only the written prefix, must be disjoint from the raw input field.
 
 The raw slice contains doubled quotes, so use the decoder before interpreting
-a quoted field as a number or displaying its contents. Failed/EOF field
+a quoted field as decoded text. Failed/EOF field
 results cannot be decoded. Externally constructed results must have valid raw
 syntax and a matching decoded length.
+
+## Reading decimal counts without copying
+
+`native_csv_parse_u64(field)` reads the original field bytes directly and
+returns `NativeCsvU64::Ok(value)` or `NativeCsvU64::Err(error)`. It accepts
+nonempty ASCII decimal digits, including quoted numbers and leading zeroes.
+Signs, spaces, doubled quotes and other nondecimal bytes are rejected. The
+error carries the kind, row, column and absolute byte offset. The offset
+identifies the first invalid digit or the digit that overflows `u64`.
+An empty quoted field reports the byte immediately after the opening quote.
+Unusable field metadata produces `InvalidField`. CSV grammar errors are
+reported by `native_csv_next` before decimal conversion.
+
+The inventory round-trip example uses this path for counts, including when
+it writes the count again. Its original raw-view APIs retain their caller
+storage obligations.
+
+## Compiler-checked read-only byte slices
+
+`runtime/native/csv_view.sotlas` provides a native read path taking
+`&[u8]` and an active length. An initialized local `[u8; N]` can be passed
+to a function taking that slice. The call borrows the array storage and
+passes its size at runtime. The callee can read `bytes.length`, index with
+a `usize`, or forward the same borrow to another checked slice parameter.
+A bounds failure traps before the read. Reads return a byte by value.
+
+This first native slice contract is immutable, byte-oriented and scoped to
+calls. The compiler rejects returning, storing or casting the view, taking
+the address of an indexed element, mutating the contents through the view,
+and declaring a foreign function with the slice ABI. It reserves the
+generated slice symbol names so an ordinary raw-pointer declaration cannot
+link to the slice calling convention. Slice parameters work with functions
+whose definitions are available to the native build. General slice locals,
+mutable slices, other element types and borrowed return values are outside
+this contract.
+
+`csv_view_next` returns a field, EOF or a typed error. Its cursor and field
+contain only byte positions and scalar metadata. Keeping these values does
+not extend a borrow. `csv_view_byte` walks decoded bytes without scratch
+storage, including doubled quotes, and `csv_view_u64` reports the first
+invalid digit or overflow at its source position. Both recheck the field
+range against the current slice and active length before indexing.
+
+The [borrowed CSV contract](../tests/native/contracts/cases/csv_borrowed_fields.sotlas)
+is a standalone application example with quoted fields, typed syntax errors,
+row and column checks, and a numeric total of 42.
 
 ## Writing
 
@@ -98,9 +144,11 @@ ownership/lifetime inference in this runtime path.
 
 ## Executable gates
 
-Six original Sotlas programs cover reader values, syntax/range/metadata
+Original Sotlas programs cover reader values, syntax/range/metadata
 rejections, writer values and rejections, and a writer/reader/decoder round
-trip for every byte value. Tests include multiline and empty fields, exact
+trip for every byte value. The decimal field contract covers quoted and
+unquoted fields, the maximum value, overflow, empty fields, invalid digits
+and EOF. Tests include multiline and empty fields, exact
 capacity, descriptor aliases, output preservation and a failure after an
 already-consumed field. They run through the native contract manifest. The
 installed SDK verifier separately compiles and executes the inventory example

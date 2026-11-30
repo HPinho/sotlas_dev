@@ -1,0 +1,9 @@
+module byte_view_return;
+fn escape()->&[u8] {
+    let buffer:[u8;2]=[1,2];
+    return buffer;
+}
+pub fn main_entry()->u32 {
+    escape();
+    return 0;
+}

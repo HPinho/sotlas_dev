@@ -1,5 +1,10 @@
 # Native CSV inventory round trip
 
+For a compiler-checked reader that borrows an array without copying its
+contents, see the [borrowed CSV application](../../tests/native/contracts/cases/csv_borrowed_fields.sotlas).
+It calls `csv_view_next`, `csv_view_byte` and `csv_view_u64` with
+`&[u8]` and returns only values and positions from the parse.
+
 ## Normalize a CSV file
 
 The installed SDK verifier builds a second executable, `csv-normalize`, from
@@ -36,8 +41,9 @@ shell redirection opens the destination before the program runs.
 
 This original Sotlas application reads two inventory records, including a
 quoted name containing a comma and a quoted count. It validates the two-column
-header, decodes names/counts into caller storage, parses strict unsigned
-integers and checks the total is 42. It then serializes canonical CSV and reads
+header, decodes names into caller storage and parses counts directly from the
+borrowed raw fields with typed errors. It checks the total is 42, serializes
+canonical CSV and reads
 the output again to verify all records and boundaries.
 
 Success exits with code 0 and produces no console output. Nonzero codes identify
