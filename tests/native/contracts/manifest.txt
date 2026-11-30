@@ -163,3 +163,11 @@ reject pivot_readonly cases/pivot_readonly.sotlas
 reject pivot_width cases/pivot_width.sotlas
 reject pivot_mixed_types cases/pivot_mixed_types.sotlas
 syntax pivot_arity cases/pivot_arity.sotlas
+pass static_address_read cases/static_address_read.sotlas
+pass static_address_write cases/static_address_write.sotlas
+pass static_address_shadow cases/static_address_shadow.sotlas
+reject static_address_unsafe cases/static_address_unsafe.sotlas
+reject static_address_immutable cases/static_address_immutable.sotlas
+reject static_address_shared cases/static_address_shared.sotlas
+reject static_address_width cases/static_address_width.sotlas
+reject static_address_const cases/static_address_const.sotlas

@@ -1,0 +1,8 @@
+module static_address_const;
+
+const READING: u32 = 42;
+
+pub fn main_entry() -> u32 {
+    let address: *const u32 = unsafe { (&READING) as *const u32 };
+    return unsafe { *address };
+}

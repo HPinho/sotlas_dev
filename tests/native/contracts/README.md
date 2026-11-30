@@ -150,5 +150,6 @@ layouts, nested evaluation, runtime captures, overflow and required
 parentheses. Eight `mesh` cases cover aligned fields, actual addresses,
 nested arrays and static storage, and invalid alignments or fields. The
 suite also checks `pivot` at both native widths, including successful
-and failed exchanges, misalignment traps and invalid operands. It has 164
-contracts.
+and failed exchanges, misalignment traps and invalid operands. Eight static
+address cases cover scalar reads and writes, local shadowing and rejected
+casts. The suite has 172 contracts.

@@ -10,6 +10,8 @@ For example, `let observed: u32 = unsafe { pivot(address, 7, 42) };`
 uses an address of type `*mut u32`. The expected and desired operands
 must have the pointee type.
 
+The address can come from [a named mutable scalar static](native_static_addresses.md).
+
 The native x86-64 backend emits `LOCK CMPXCHG`. An unaligned address
 traps before the memory operation. The caller supplies live, writable
 storage and coordinates access to shared memory.

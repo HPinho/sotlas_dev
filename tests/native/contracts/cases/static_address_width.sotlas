@@ -1,0 +1,8 @@
+module static_address_width;
+
+static mut reading: u64 = 42;
+
+pub fn main_entry() -> u32 {
+    let address: *const u32 = unsafe { (&reading) as *const u32 };
+    return unsafe { *address };
+}

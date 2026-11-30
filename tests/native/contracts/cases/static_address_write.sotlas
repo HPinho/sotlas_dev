@@ -1,0 +1,19 @@
+module static_address_write;
+
+static mut counter: u64 = 0x1_0000_0000;
+static mut empty: u32 = 0;
+
+fn store(address: *mut u64) -> void {
+    unsafe { *address = 0x2_0000_002A; }
+}
+
+pub fn main_entry() -> u32 {
+    let address: *mut u64 = unsafe { (&mut counter) as *mut u64 };
+    let blank: *mut u32 = unsafe { (&mut empty) as *mut u32 };
+    store(address);
+    unsafe { *blank = 7; }
+    if counter != 0x2_0000_002A || empty != 7 { return 1; }
+    counter = 19;
+    if unsafe { *address } != 19 { return 2; }
+    return 0;
+}

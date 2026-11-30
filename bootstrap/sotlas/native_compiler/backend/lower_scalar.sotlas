@@ -925,6 +925,48 @@ impl ScalarLowering {
         return -1;
     }
 
+    pub fn global_symbol_address(mut self: &mut Self, slot: usize, node: usize) -> u32 {
+        if slot >= unsafe { g_bss_sym_count } { return 0; }
+        let address: u32 = self.append_value(TargetTypeTag::Pointer,0,0);
+        if address == 0 || !self.append_instruction(TargetOpcode::AllocStack,address,TargetTypeTag::Pointer,0,0,node) {
+            return 0;
+        }
+        unsafe {
+            let instruction: *mut TargetInstruction = self.instructions+self.instruction_count-1;
+            (*instruction).immediate_bits=g_bss_sym_sizes[slot] as u64;
+            (*instruction).symbol=TargetSourceSlice{offset:g_bss_sym_offsets[slot],length:g_bss_sym_lens[slot]};
+        }
+        return address;
+    }
+
+    pub fn lower_static_scalar_borrow(mut self: &mut Self, borrow: AstNode, cast: usize,
+        pointer_type: usize, expected: TargetTypeTag) -> u32 {
+        if expected != TargetTypeTag::Invalid && expected != TargetTypeTag::Pointer { return 0; }
+        let sem: Sema = Sema::new();
+        let binding: usize = sem.find_visible_binding(self.nodes,self.node_count,borrow.first_child,self.source,self.source_len);
+        if binding == 0 || binding >= self.node_count { return 0; }
+        let declared: AstNode = unsafe { *(self.nodes+binding) };
+        if declared.kind != AstKind::LetStmt || declared.parent == 0 || declared.parent >= self.node_count
+            || unsafe { (*(self.nodes+declared.parent)).kind } != AstKind::Module
+            || self.module_let_is_const(declared) { return 0; }
+        if !sem.is_in_unsafe_block(self.nodes,self.node_count,cast)
+            || !sem.pointer_type_matches_pointee(self.nodes,self.node_count,pointer_type,declared.first_child,
+                self.source,self.source_len) { return 0; }
+        let mutable_borrow: bool = borrow.span.length >= 4
+            && borrow.span.offset <= self.source_len && borrow.span.length <= self.source_len-borrow.span.offset
+            && sem.source_slice_equals(self.source,self.source_len,borrow.span.offset+borrow.span.length-3,3,"mut",3);
+        let readonly: bool = sem.readonly_pointer_type(self.nodes,self.node_count,pointer_type,self.source,self.source_len);
+        if (!readonly && !mutable_borrow) || (mutable_borrow && declared.int_value != 1) { return 0; }
+        let global: isize = self.find_global_bss(declared.str_offset,declared.str_len);
+        if global < 0 { return 0; }
+        let slot: usize = global as usize;
+        let stored_type: TargetTypeTag = unsafe { g_bss_sym_types[slot] } as TargetTypeTag;
+        if unsafe { g_bss_sym_is_array[slot] } != 0 || self.global_record_id(borrow.first_child) != 0
+            || stored_type == TargetTypeTag::Pointer || self.scalar_memory_size(stored_type) == 0
+            || self.pointer_pointee_type_tag(pointer_type) != stored_type { return 0; }
+        return self.global_symbol_address(slot,cast);
+    }
+
     pub fn lower_string_literal(mut self: &mut Self, expression_index: usize) -> u32 {
         let node: AstNode = unsafe { *(self.nodes + expression_index) };
         if node.str_len < 2 { return TARGET_VALUE_NONE; }
@@ -3349,23 +3391,8 @@ impl ScalarLowering {
             let g_idx: isize = self.find_global_bss(expression.str_offset, expression.str_len);
             if g_idx >= 0 {
                 let gi: usize = g_idx as usize;
-                let ptr_val: u32 = self.append_value(TargetTypeTag::Pointer, 0, 0);
+                let ptr_val: u32 = self.global_symbol_address(gi,expression_index);
                 if ptr_val == TARGET_VALUE_NONE { return TARGET_VALUE_NONE; }
-                let sym_slice: TargetSourceSlice = TargetSourceSlice {
-                    offset: expression.str_offset,
-                    length: expression.str_len
-                };
-                if !self.append_instruction(
-                    TargetOpcode::AllocStack, ptr_val, TargetTypeTag::Pointer,
-                    0, 0, expression_index
-                ) {
-                    return TARGET_VALUE_NONE;
-                }
-                let alloc_idx: usize = self.instruction_count - 1;
-                let mut instr: TargetInstruction = unsafe { *(self.instructions + alloc_idx) };
-                instr.immediate_bits = unsafe { g_bss_sym_sizes[gi] } as u64;
-                instr.symbol = sym_slice;
-                unsafe { *(self.instructions + alloc_idx) = instr; }
 
                 if unsafe { g_bss_sym_is_array[gi] } != 0 || self.global_record_id(expression_index) != 0 {
                     return ptr_val;
@@ -3512,7 +3539,10 @@ impl ScalarLowering {
                 }
                 if binding.kind != AstKind::ExprIdent { return 0; }
                 let slot: usize = self.cfg_find_local(binding.str_offset, binding.str_len);
-                if slot >= self.local_count || (type_tag != TargetTypeTag::Invalid && type_tag != TargetTypeTag::Pointer) { return 0; }
+                if slot >= self.local_count {
+                    return self.lower_static_scalar_borrow(value_node,expression_index,cast_type_index,type_tag);
+                }
+                if type_tag != TargetTypeTag::Invalid && type_tag != TargetTypeTag::Pointer { return 0; }
                 if self.local_struct_ids[slot] != 0 {
                     if self.pointer_pointee_struct_id(cast_type_index) != self.local_struct_ids[slot] { return 0; }
                 } else if self.local_storage_types[slot] == 0
@@ -8236,21 +8266,8 @@ impl ScalarLowering {
                     && typ != TargetTypeTag::Bool && typ != TargetTypeTag::Pointer && !target_type_is_float(typ) {
                     return self.reject(index);
                 }
-                let address: u32 = self.append_value(TargetTypeTag::Pointer, 0, 0);
-                if address == 0 || !self.append_instruction(
-                    TargetOpcode::AllocStack, address, TargetTypeTag::Pointer,
-                    0, 0, left_index
-                ) { return self.reject(index); }
-                let alloc_index: usize = self.instruction_count - 1;
-                let mut alloc: TargetInstruction = unsafe {
-                    *(self.instructions + alloc_index)
-                };
-                alloc.immediate_bits = unsafe { g_bss_sym_sizes[gi] } as u64;
-                alloc.symbol = TargetSourceSlice {
-                    offset: left.str_offset,
-                    length: left.str_len
-                };
-                unsafe { *(self.instructions + alloc_index) = alloc; }
+                let address: u32 = self.global_symbol_address(gi,left_index);
+                if address == 0 { return self.reject(index); }
                 let value: u32 = self.lower_expression(
                     left.next_sibling, typ, first_parameter, parameter_count
                 );

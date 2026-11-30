@@ -1,15 +1,15 @@
 module pivot_u64;
 
-static mut words: [u64; 1] = [0x1_0000_0007];
+static mut value: u64 = 0x1_0000_0007;
 
 fn exchange(address: *mut u64, expected: u64, desired: u64) -> u64 {
     return unsafe { pivot(address, expected, desired) };
 }
 
 pub fn main_entry() -> u32 {
-    let address: *mut u64 = unsafe { (&mut words[0]) as *mut u64 };
+    let address: *mut u64 = unsafe { (&mut value) as *mut u64 };
     if exchange(address, 7, 1) != 0x1_0000_0007 { return 1; }
     if exchange(address, 0x1_0000_0007, 0x2_0000_002A) != 0x1_0000_0007 { return 2; }
-    if words[0] != 0x2_0000_002A { return 3; }
+    if value != 0x2_0000_002A { return 3; }
     return 0;
 }

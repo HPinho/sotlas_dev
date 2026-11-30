@@ -65,6 +65,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Native constant expressions | Fold scalar expressions explicitly with [`comptime`](native_comptime.md). |
 | Native physical records | Specify field alignment with [`mesh`](native_mesh.md). |
 | Native atomic compare-and-swap | Update a scalar atomically with [`pivot`](native_pivot.md). |
+| Native static scalar addresses | Read, write and pass [addresses of named scalar statics](native_static_addresses.md). |
 
 See the [ABI](native_embedded_abi.md), [libraries](native_static_libraries.md),
 [targets](native_library_targets.md), [module builds](native_module_builds.md)
