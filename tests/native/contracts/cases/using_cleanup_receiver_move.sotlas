@@ -1,0 +1,10 @@
+module using_cleanup_receiver_move;
+
+struct Ticket { pub value:u32; }
+impl Ticket { fn close(self:sole Self)->void { } }
+
+pub fn main_entry()->u32 {
+    using .close let ticket:sole Ticket=Ticket{value:42};
+    ticket.close();
+    return 0;
+}

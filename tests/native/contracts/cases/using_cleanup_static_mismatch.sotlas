@@ -1,0 +1,10 @@
+module using_cleanup_static_mismatch;
+
+struct Ticket { pub value:u32; }
+struct Other { pub value:u32; }
+impl Ticket { fn close(other:sole Other)->void { } }
+
+pub fn main_entry()->u32 {
+    using Ticket::close let ticket:sole Ticket=Ticket{value:42};
+    return 0;
+}

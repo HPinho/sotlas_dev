@@ -5793,7 +5793,9 @@ impl NativeOwnershipCheck {
 
     pub fn reserve_using_cleanup(mut self: &mut Self, call: usize) -> bool {
         let callee: usize = unsafe{(*(self.nodes+call)).first_child};
-        let argument: usize = unsafe{(*(self.nodes+callee)).next_sibling};
+        let callee_node: AstNode = unsafe{*(self.nodes+callee)};
+        let mut argument: usize = callee_node.next_sibling;
+        if callee_node.kind == AstKind::ExprFieldAccess { argument=callee_node.first_child; }
         let owner: usize = self.slot(argument);
         if owner >= self.count || self.domains[owner] != 1 || self.states[owner] != 1
             || self.deferred[owner] != 0 || !self.deferred_void_cleanup(call) { return self.fail_reason(call,5); }

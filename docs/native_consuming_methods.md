@@ -49,6 +49,10 @@ LIFO order. Reading or reassigning a captured binding, closing it twice or
 returning it as another owner is rejected. Consuming deferred calls that
 return a value remain outside this contract.
 
+To schedule cleanup at acquisition and retain read access until scope exit,
+use the [scoped resource declaration](native_scoped_resources.md#compiler-managed-acquisitions)
+with `using .close let` or `using Type::release let`.
+
 ## Kernel resource methods
 
 `NativeOwnedBuffer` exposes `length()`, consuming

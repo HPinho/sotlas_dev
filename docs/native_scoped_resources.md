@@ -91,6 +91,14 @@ fn fill(size:usize)->FillResult {
 }
 ```
 
+For an associated function, use `using Ticket::release let ticket:sole Ticket = ...;`
+with a single consuming parameter. For a method, use
+`using .close let ticket:sole Ticket = ...;` with a consuming receiver and no
+additional parameters. Both forms require a `void` return. The method form
+resolves against the declared type of the binding and invokes the method
+only at scope exit. A normal call such as `using.close()` still works when
+`using` is the name of a binding.
+
 The compiler registers cleanup after a successful initializer. On `Err`
 from the initializer, `?` propagates the error and runs earlier cleanups.
 On a later return or `?`, it saves the return value or error before
@@ -115,6 +123,9 @@ counts cleanup calls on successful return, explicit error, `?`, failed or
 partial initialization, normal scope exit and loop exits. It also checks
 that reopening a released buffer sees cleared bytes and that exhaustion
 releases the four live buffers in reverse acquisition order.
+The [method cleanup contract](../tests/native/contracts/cases/using_cleanup_methods.sotlas)
+checks LIFO order across both method forms and an error propagated through
+`?` from a nested scope.
 
 ## Validation and negative boundaries
 

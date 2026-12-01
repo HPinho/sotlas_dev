@@ -1,0 +1,8 @@
+module using_cleanup_malformed_path;
+
+struct Ticket { pub value:u32; }
+
+pub fn main_entry()->u32 {
+    using Ticket:: let ticket:sole Ticket=Ticket{value:42};
+    return 0;
+}

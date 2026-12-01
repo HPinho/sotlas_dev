@@ -1,0 +1,45 @@
+module using_cleanup_methods;
+
+static mut trace:u32=0;
+
+struct Ticket { pub value:u32; }
+enum Work { Ok(u32), Err(u32) }
+
+impl Ticket {
+    fn close(self:sole Self)->void {
+        unsafe { trace=trace*10+self.value; }
+    }
+
+    fn release(ticket:sole Ticket)->void { ticket.close(); }
+    fn read(self:whisper Self)->u32 { return self.value; }
+}
+
+fn step(fail:bool)->Work {
+    if fail { return Work::Err(7); }
+    return Work::Ok(0);
+}
+
+fn work(fail:bool)->Work {
+    using Ticket::release let outer:sole Ticket=Ticket{value:1};
+    {
+        using .close let inner:sole Ticket=Ticket{value:2};
+        step(fail)?;
+        if inner.read()!=2 { return Work::Err(8); }
+    }
+    return Work::Ok(outer.read()+41);
+}
+
+fn expected(result:Work, fail:bool)->bool {
+    match result {
+        Work::Ok(value) => { return !fail && value==42; },
+        Work::Err(code) => { return fail && code==7; }
+    }
+}
+
+pub fn main_entry()->u32 {
+    if !expected(work(false),false) || unsafe{trace}!=21 { return 1; }
+    if !expected(work(true),true) || unsafe{trace}!=2121 { return 2; }
+    let using:Ticket=Ticket{value:42};
+    if using.read()!=42 { return 3; }
+    return 0;
+}

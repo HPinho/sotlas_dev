@@ -1,0 +1,9 @@
+module using_cleanup_receiver_nonvoid;
+
+struct Ticket { pub value:u32; }
+impl Ticket { fn close(self:sole Self)->u32 { return self.value; } }
+
+pub fn main_entry()->u32 {
+    using .close let ticket:sole Ticket=Ticket{value:42};
+    return 0;
+}

@@ -499,17 +499,42 @@ impl Parser {
 
     pub fn using_statement(self: &Self) -> bool {
         let token: Token = self.current();
-        return token.kind == TokenKind::Ident && self.cursor+2 < self.token_count
-            && self.token_word(token,"using",5)
-            && unsafe{(*(self.tokens+self.cursor+1)).kind} == TokenKind::Ident
-            && unsafe{(*(self.tokens+self.cursor+2)).kind} == TokenKind::KwLet;
+        if token.kind != TokenKind::Ident || self.cursor+2 >= self.token_count
+            || !self.token_word(token,"using",5) { return false; }
+        let next: TokenKind = unsafe{(*(self.tokens+self.cursor+1)).kind};
+        let after: TokenKind = unsafe{(*(self.tokens+self.cursor+2)).kind};
+        if next == TokenKind::Ident { return after == TokenKind::KwLet || after == TokenKind::DColon; }
+        return next == TokenKind::Dot && after == TokenKind::Ident && self.cursor+3 < self.token_count
+            && unsafe{(*(self.tokens+self.cursor+3)).kind} == TokenKind::KwLet;
+    }
+
+    // The first identifier is already consumed. Keep the original source
+    // range for static method resolution and diagnostics.
+    pub fn parse_identifier_path(mut self: &mut Self, first: Token) -> usize {
+        if !self.match_token(TokenKind::DColon) { return self.alloc_text_node(AstKind::ExprIdent,first); }
+        let mut last: Token = first;
+        while self.match_token(TokenKind::DColon) {
+            self.advance();
+            if !self.match_token(TokenKind::Ident) { self.reject_current(); return 0; }
+            last=self.advance();
+        }
+        let path: usize = self.alloc_node(AstKind::ExprPath,first.span);
+        if path == 0 || !self.set_node_text_range(path,first,last) { return 0; }
+        return path;
     }
 
     // Put the registration after the initializer. A failed postfix `?`
     // leaves the scope before the new binding has a cleanup to run.
     pub fn append_using_statement(mut self: &mut Self, block: usize) -> bool {
         let marker: Token = self.advance();
-        let release: Token = self.advance();
+        let method: bool = self.match_token(TokenKind::Dot);
+        if method { self.advance(); }
+        let release: Token = self.expect(TokenKind::Ident);
+        if self.error_count != 0 { return false; }
+        let mut callee: usize = 0;
+        if method { callee=self.alloc_text_node(AstKind::ExprFieldAccess,release); }
+        else { callee=self.parse_identifier_path(release); }
+        if callee == 0 || !self.match_token(TokenKind::KwLet) { self.reject_current(); return false; }
         let binding: usize = self.parse_statement();
         if binding == 0 { return false; }
         let local: AstNode = unsafe{*(self.nodes+binding)};
@@ -520,15 +545,16 @@ impl Parser {
             || unsafe{(*(self.nodes+typ)).next_sibling} == 0 { self.reject_current(); return false; }
         let cleanup: usize = self.alloc_node(AstKind::DeferStmt,marker.span);
         let call: usize = self.alloc_node(AstKind::ExprCall,release.span);
-        let callee: usize = self.alloc_text_node(AstKind::ExprIdent,release);
         let argument: usize = self.alloc_node(AstKind::ExprIdent,local.span);
-        if cleanup == 0 || call == 0 || callee == 0 || argument == 0 { return false; }
+        if cleanup == 0 || call == 0 || argument == 0 { return false; }
         unsafe {
             (*(self.nodes+cleanup)).int_value=1;
             (*(self.nodes+argument)).str_offset=local.str_offset;
             (*(self.nodes+argument)).str_len=local.str_len;
         }
-        return self.append_child(call,callee) && self.append_child(call,argument)
+        let mut owner_parent: usize = call;
+        if method { owner_parent=callee; }
+        return self.append_child(call,callee) && self.append_child(owner_parent,argument)
             && self.append_child(cleanup,call) && self.append_child(block,binding)
             && self.append_child(block,cleanup);
     }
@@ -1840,38 +1866,8 @@ impl Parser {
                 return literal_node;
             }
 
-            // Do not allocate an ExprIdent until the parser knows this is an
-            // unqualified identifier.  Eager allocation would leave a detached
-            // prefix node behind for qualified paths such as `Counter::add`.
-            let mut callee_node: usize = 0;
-
-            if self.match_token(TokenKind::DColon) {
-                let mut path_end: Token = tok;
-                while self.match_token(TokenKind::DColon) {
-                    self.advance();
-                    let segment: Token = self.current();
-                    if segment.kind != TokenKind::Ident {
-                        return 0;
-                    }
-                    path_end = self.advance();
-                }
-
-                let path_node: usize = self.alloc_node(AstKind::ExprPath, tok.span);
-                if path_node == 0 {
-                    return 0;
-                }
-                if !self.set_node_text_range(path_node, tok, path_end) {
-                    return 0;
-                }
-                callee_node = path_node;
-            } else {
-                callee_node = self.alloc_text_node(AstKind::ExprIdent, tok);
-                if callee_node == 0 {
-                    return 0;
-                }
-            }
-
-            let mut current_expr: usize = callee_node;
+            let mut current_expr: usize = self.parse_identifier_path(tok);
+            if current_expr == 0 { return 0; }
             while !self.is_at_end() {
                 if self.match_token(TokenKind::Dot) {
                     current_expr=self.parse_field_suffix(current_expr);

@@ -156,4 +156,8 @@ casts. Nine atomic access cases cover 32- and 64-bit loads and stores,
 misalignment traps, and invalid pointers, widths and values. Ten atomic
 update cases cover the previous value returned by exchange, addition and
 subtraction, arithmetic wraparound, compare-and-swap success and failure,
-misalignment traps and invalid calls. The suite has 191 contracts.
+misalignment traps and invalid calls. Checked byte views and zero-copy
+CSV tests exercise typed bounds, forbidden escapes and decoded fields.
+Scoped resource tests exercise release functions, associated functions
+and consuming receivers across lexical exits and propagated errors. The
+suite has 214 contracts.
