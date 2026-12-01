@@ -1,0 +1,120 @@
+module examples::native_uefi_loader;
+
+// UEFI x64 uses the same scalar ABI as the existing Win64 bridge.
+// The EFI linker resolves this declaration to an in-image thunk.
+@extern(C) fn sotlas_windows_call_scalar(address:u64,arguments:*const u64)->u64;
+
+const EFI_INVALID_PARAMETER:u64=0x8000_0000_0000_0002;
+const EFI_LOAD_ERROR:u64=0x8000_0000_0000_0001;
+const EFI_BUFFER_TOO_SMALL:u64=0x8000_0000_0000_0005;
+const EFI_SYSTEM_TABLE_SIGNATURE:u64=0x5453_5953_2049_4249;
+const EFI_BOOT_SERVICES_SIGNATURE:u64=0x5652_4553_544f_4f42;
+const SOTLAS_UEFI_HANDOFF:u64=0x3149_4645_4c54_4f53;
+const MAP_CAPACITY:u64=131072;
+
+static mut memory_map:[u64;16384]=0;
+static mut handoff:[u64;8]=0;
+
+fn read64(address:u64,offset:u64)->u64 {
+    return unsafe{*((address+offset) as *const u64)};
+}
+
+fn allocate_pages(service:u64,kind:u64,hold:u64,pages:u64,address:*mut u64)->u64 {
+    let args:[u64;12]=[kind,hold,pages,unsafe{address as u64},0,0,0,0,0,0,0,0];
+    return unsafe{sotlas_windows_call_scalar(service,args as *const u64)};
+}
+
+fn free_pages(service:u64,address:u64,pages:u64)->void {
+    let args:[u64;12]=[address,pages,0,0,0,0,0,0,0,0,0,0];
+    unsafe{sotlas_windows_call_scalar(service,args as *const u64);}
+}
+
+fn jump_to_kernel(thunk:u64,entry:u64,info:u64,stack_top:u64)->void {
+    let args:[u64;12]=[entry,info,stack_top,0,0,0,0,0,0,0,0,0];
+    unsafe{sotlas_windows_call_scalar(thunk,args as *const u64);}
+}
+
+fn valid_kernel(image:u64,size:u64)->bool {
+    if image==0 || size<120 || size>8388608 || image>0xffff_ffff_ffff_ffff-size { return false; }
+    if read64(image,0)!=0x0001_0102_464c_457f || read64(image,16)!=0x0000_0001_003e_0002
+        || read64(image,32)!=64 || read64(image,64)!=0x0000_0007_0000_0001
+        || read64(image,72)!=0 || read64(image,80)!=4194304
+        || read64(image,88)!=4194304 || read64(image,96)!=size || read64(image,112)!=4096 { return false; }
+    let header:u64=read64(image,48);
+    if ((header>>32)&0xffff)!=64 || (header>>48)!=56 || (read64(image,56)&0xffff)!=1 { return false; }
+    let memory:u64=read64(image,104);
+    let entry:u64=read64(image,24);
+    return memory>=size && memory<=33554432 && entry>=4194424 && entry<4194304+size;
+}
+
+pub fn uefi_main(handle:u64,system_table:u64,image:u64,size:u64,thunk:u64)->u64 {
+    if handle==0 || system_table==0 || thunk==0 || !valid_kernel(image,size)
+        || read64(system_table,0)!=EFI_SYSTEM_TABLE_SIGNATURE
+        || (read64(system_table,8)>>32)<104 { return EFI_LOAD_ERROR; }
+    let services:u64=read64(system_table,96);
+    if services==0 || read64(services,0)!=EFI_BOOT_SERVICES_SIGNATURE
+        || (read64(services,8)>>32)<240 { return EFI_LOAD_ERROR; }
+    let allocate:u64=read64(services,40);
+    let free:u64=read64(services,48);
+    let get_map:u64=read64(services,56);
+    let exit_services:u64=read64(services,232);
+    if allocate==0 || free==0 || get_map==0 || exit_services==0 { return EFI_LOAD_ERROR; }
+
+    let memory:u64=read64(image,104);
+    let pages:u64=(memory+4095)/4096;
+    let mut address:u64=4194304;
+    let mut stack:u64=0;
+    let reserve:u64=allocate_pages(allocate,2,1,pages,unsafe{(&mut address) as *mut u64});
+    if reserve!=0 { return reserve; }
+    let reserve_stack:u64=allocate_pages(allocate,0,2,16,unsafe{(&mut stack) as *mut u64});
+    if reserve_stack!=0 { free_pages(free,address,pages); return reserve_stack; }
+
+    let source:*const u8=unsafe{image as *const u8};
+    let destination:*mut u8=unsafe{address as *mut u8};
+    let mut cursor:usize=0;
+    unsafe {
+        while cursor<size as usize { *(destination+cursor)=*(source+cursor); cursor+=1; }
+        while cursor<(pages*4096) as usize { *(destination+cursor)=0; cursor+=1; }
+    }
+
+    let map_pointer:u64=unsafe{(memory_map as *mut u64) as u64};
+    let info:u64=unsafe{(handoff as *mut u64) as u64};
+    let mut size_in_bytes:u64=MAP_CAPACITY;
+    let mut map_key:u64=0;
+    let mut stride:u64=0;
+    let mut version:u32=0;
+    let map_args:[u64;12]=[
+        unsafe{((&mut size_in_bytes) as *mut u64) as u64},map_pointer,
+        unsafe{((&mut map_key) as *mut u64) as u64},unsafe{((&mut stride) as *mut u64) as u64},
+        unsafe{((&mut version) as *mut u32) as u64},0,0,0,0,0,0,0
+    ];
+    let mut attempts:u32=0;
+    while attempts<4 {
+        size_in_bytes=MAP_CAPACITY;
+        let status:u64=unsafe{sotlas_windows_call_scalar(get_map,map_args as *const u64)};
+        if status!=0 || stride<40 || (stride&7)!=0 || stride>MAP_CAPACITY || size_in_bytes<stride
+            || size_in_bytes>MAP_CAPACITY || size_in_bytes%stride!=0 || version!=1 {
+            if attempts!=0 { jump_to_kernel(thunk,0,0,0); }
+            free_pages(free,stack,16);
+            free_pages(free,address,pages);
+            if status!=0 { return status; }
+            return EFI_LOAD_ERROR;
+        }
+        let exit_args:[u64;12]=[handle,map_key,0,0,0,0,0,0,0,0,0,0];
+        let exited:u64=unsafe{sotlas_windows_call_scalar(exit_services,exit_args as *const u64)};
+        if exited==0 {
+            unsafe {
+                handoff[0]=SOTLAS_UEFI_HANDOFF;
+                handoff[1]=map_pointer; handoff[2]=size_in_bytes; handoff[3]=stride;
+                handoff[4]=version as u64; handoff[5]=address;
+                handoff[6]=pages*4096; handoff[7]=stack;
+            }
+            jump_to_kernel(thunk,read64(image,24),info,stack+65536);
+            return EFI_LOAD_ERROR;
+        }
+        if exited!=EFI_INVALID_PARAMETER { jump_to_kernel(thunk,0,0,0); }
+        attempts+=1;
+    }
+    jump_to_kernel(thunk,0,0,0);
+    return EFI_BUFFER_TOO_SMALL;
+}

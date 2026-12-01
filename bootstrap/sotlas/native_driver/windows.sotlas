@@ -1413,6 +1413,25 @@ fn driver_write_artifact(path: *const u8, bytes: *const u8, length: usize, exclu
     let closed: i64=windows_close(fd as u64);if closed < 0 { return fail(11); }return 0;
 }
 
+fn driver_uefi_operation(argc:u64,argv:*const *const u8)->u32 {
+    if argc!=5 { return fail(1); }
+    let loader:*const u8=unsafe{*(argv+2)};
+    let kernel:*const u8=unsafe{*(argv+3)};
+    let output:*const u8=unsafe{*(argv+4)};
+    if loader==null || kernel==null || output==null { return fail(1); }
+    let first:*mut u8=unsafe{driver_object_bytes as *mut u8};
+    let second:*mut u8=unsafe{first+4194304};
+    let loader_size:i64=driver_read_artifact(loader,first,4194304);
+    if loader_size==-2 { return fail(2); } if loader_size<0 { return fail(3); }
+    let kernel_size:i64=driver_read_artifact(kernel,second,4194304);
+    if kernel_size==-2 { return fail(2); } if kernel_size<0 { return fail(3); }
+    let image:*mut u8=unsafe{driver_image_bytes as *mut u8};
+    let mut size:usize=0;
+    if !link_uefi64_bundle(first,loader_size as usize,second,kernel_size as usize,
+        image,16777216,unsafe{(&mut size) as *mut usize}) { return fail(9); }
+    return driver_write_artifact(output,image,size,false);
+}
+
 fn driver_kernel_operation(argc:u64,argv:*const *const u8)->u32 {
     if argc!=5 { return fail(1); }
     let input:*const u8=unsafe{*(argv+2)};
@@ -2488,6 +2507,7 @@ fn driver_extended_dispatch(argc: u64, argv: *const *const u8, option: *const u8
             option_equals(option,"--link-elf-abi-objects",22));
     }
     if option_equals(option,"--link-kernel",13) { return driver_kernel_operation(argc,argv); }
+    if option_equals(option,"--link-uefi",11) { return driver_uefi_operation(argc,argv); }
     if option_equals(option,"--link-object",13) { return driver_object_operation(argc,argv,true,false); }
     if option_equals(option,"--compare-three",15) {
         if argc != 5 { return fail(1); }

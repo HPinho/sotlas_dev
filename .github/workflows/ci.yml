@@ -325,12 +325,12 @@ jobs:
             artifact: native-macos-execution-probe
     steps:
     - uses: actions/checkout@v4
-    - name: Install QEMU for installed kernel SDK boot
+    - name: Install QEMU and OVMF for native kernel boot
       if: matrix.target == 'linux'
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends qemu-system-x86
+        sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf
     - name: Download native compiler seed
       uses: actions/download-artifact@v4
       with:
@@ -419,6 +419,10 @@ jobs:
       run: |
         & './build/sdk installed/scripts/verify_kernel_sdk.ps1' './build/sdk installed/bin/sotlas-native.exe' './build/sdk kernel verification'
         Get-Content './build/sdk kernel verification/summary.md' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+    - name: Boot installed Sotlas UEFI example with OVMF
+      if: matrix.target == 'linux'
+      shell: bash
+      run: bash 'build/sdk installed/scripts/build_uefi.sh' 'build/sdk installed/bin/sotlas-native' build/uefi-boot --run
     - name: Set up Node.js for installed native VSIX validation
       uses: actions/setup-node@v4
       with:

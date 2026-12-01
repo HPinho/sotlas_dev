@@ -7,6 +7,8 @@ written in Sotlas. UI model and Unicode tests run on every CLI target; Windows
 also runs hidden-window rendering/cleanup tests and builds the GUI executable.
 Seven native kernel profiles, their original sources and cross-host image build
 scripts are included. Linux QEMU boot checks are separate from hosted examples.
+The x86-64 UEFI example includes a native loader and a separate kernel.
+See the [UEFI boot contract](docs/native_kernel_uefi.md).
 The CPU tensor library also provides row reductions and row-vector broadcasts;
 `examples/native_tensor_rows` demonstrates preprocessing with caller-owned
 storage. See `docs/native_tensor_ops.md` for shape, alias and numerical rules.

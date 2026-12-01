@@ -91,8 +91,9 @@ hosted syscalls rather than silently treating OS calls as hardware operations.
 The [boot contract](native_kernel_boot.md) defines entry ABI, memory ranges,
 reserved intrinsic names and rejection rules. The
 [foundation contract](native_kernel_foundation.md) defines its runtime limits.
-General ownership/lifetime parity, SMP, scheduling, userspace, UEFI and hardware
-drivers are separate work.
+The SDK also includes a [UEFI boot example](native_kernel_uefi.md) with its
+own OVMF gate. General ownership/lifetime parity, SMP, scheduling, userspace
+and hardware drivers are separate work.
 
 CI attaches images/logs as `sotlas-kernel-sdk-linux`, `sotlas-kernel-sdk-windows`
 and `sotlas-kernel-sdk-macos`. Use artifacts from a fully green run matching the

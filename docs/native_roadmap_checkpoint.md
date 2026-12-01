@@ -68,6 +68,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Native static scalar addresses | Read, write and pass [addresses of named scalar statics](native_static_addresses.md). |
 | Native atomic operations | Load, store, exchange, add, subtract and compare-and-swap on aligned 32-bit and 64-bit words with the [native atomic primitives](native_atomic_access.md). |
 | Native resource acquisition | Attach a consuming function, associated function or receiver method to a lexical [`using` binding](native_scoped_resources.md#compiler-managed-acquisitions). |
+| Native UEFI boot | Build an [EFI application](native_kernel_uefi.md) that loads a separately linked Sotlas kernel, exits boot services and passes the firmware memory map. |
 
 See the [ABI](native_embedded_abi.md), [libraries](native_static_libraries.md),
 [targets](native_library_targets.md), [module builds](native_module_builds.md)

@@ -1,0 +1,54 @@
+barecore;
+module examples::native_uefi_kernel;
+import sotlas::runtime::kernel_x86::*;
+
+static mut zeroed:[u64;64]=0;
+static mut initialized:[u32;3]=[7,11,24];
+
+fn word(address:u64,offset:u64)->u64 {
+    return unsafe{*((address+offset) as *const u64)};
+}
+
+fn conventional_pages(map:u64,size:u64,stride:u64)->u64 {
+    let mut offset:u64=0;
+    let mut total:u64=0;
+    while offset<size {
+        let entry:u64=map+offset;
+        let kind:u32=unsafe{*(entry as *const u32)};
+        let pages:u64=word(entry,24);
+        if kind==7 {
+            if pages>0xffff_ffff_ffff_ffff-total { return 0; }
+            total+=pages;
+        }
+        offset+=stride;
+    }
+    return total;
+}
+
+pub fn kernel_main(low:u32,high:u32)->u32 {
+    if !native_kernel_serial_init() { return native_kernel_qemu_exit(1); }
+    let info:u64=(low as u64)|((high as u64)<<32);
+    if info==0 || word(info,0)!=0x3149_4645_4c54_4f53 { return native_kernel_qemu_exit(2); }
+    let map:u64=word(info,8);
+    let size:u64=word(info,16);
+    let stride:u64=word(info,24);
+    if map==0 || stride<40 || (stride&7)!=0 || size<stride || size>131072
+        || size%stride!=0 || word(info,32)!=1 || word(info,40)!=4194304
+        || word(info,48)<4096 || word(info,56)==0 { return native_kernel_qemu_exit(3); }
+    if conventional_pages(map,size,stride)<4096 { return native_kernel_qemu_exit(4); }
+    let mut local:u64=42;
+    let stack:u64=word(info,56);
+    let caller:u64=unsafe{((&mut local) as *mut u64) as u64};
+    if caller<stack || caller-stack>=65536 { return native_kernel_qemu_exit(5); }
+    unsafe {
+        let mut index:usize=0;
+        while index<64 {
+            if zeroed[index]!=0 { return native_kernel_qemu_exit(6); }
+            index+=1;
+        }
+        if initialized[0]+initialized[1]+initialized[2]!=42 { return native_kernel_qemu_exit(7); }
+    }
+    if !native_kernel_serial_write("SOTLAS: UEFI kernel entered\n",28) { return native_kernel_qemu_exit(8); }
+    if !native_kernel_serial_write("SOTLAS: UEFI memory map and stack OK\n",37) { return native_kernel_qemu_exit(9); }
+    return native_kernel_qemu_exit(42);
+}

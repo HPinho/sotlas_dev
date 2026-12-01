@@ -85,7 +85,8 @@ The closed capability is building and booting this native x86-64 kernel path,
 with executable acceptance, rejection and CI boot gates. This is not a complete
 operating system or a complete firmware/bootloader implementation. A Multiboot
 loader supplies the initial protected-mode handoff (QEMU's direct kernel loader
-in the test). BIOS disk boot sectors, UEFI firmware services, secure boot,
+in the test). The [UEFI profile](native_kernel_uefi.md) has its own startup
+and handoff. BIOS disk boot sectors, secure boot,
 TSS/IST emergency stacks, SMP, a general allocator, device drivers and
 physical-machine certification are separate deliverables. The basic example
 leaves interrupts disabled; [the interrupt profile](native_kernel_interrupts.md)
@@ -137,4 +138,4 @@ For a single binary that checks boot module ownership, virtual mappings,
 interrupt-driven allocation, persistent containers and page reclamation, see
 [the native foundation profile](native_kernel_foundation.md).
 This integration is a bounded certification target, not an extension of
-Multiboot support to UEFI, a scheduler or userspace.
+Multiboot support to a scheduler or userspace.

@@ -5487,6 +5487,163 @@ pub fn link_pe64_objects(
     return true;
 }
 
+// EFI application PE profile: an import-free image and a separately linked ELF
+// kernel carried in a read-only section. All loader references must be PC-relative.
+fn elf_uefi_loader_valid(object: *const u8, length: usize) -> bool {
+    if !validate_elf64_object(object,length) || get_u32(object,length,48)!=0
+        || pe_import_mask(object,length)!=1024 { return false; }
+    let headers: usize=get_u64(object,length,40) as usize;
+    let count: usize=get_u16(object,length,60) as usize;
+    let mut section: usize=1;
+    while section<count {
+        let header: usize=headers+section*64;
+        if get_u32(object,length,header+4)==4 {
+            let begin: usize=get_u64(object,length,header+24) as usize;
+            let limit: usize=begin+get_u64(object,length,header+32) as usize;
+            let mut relocation: usize=begin;
+            while relocation<limit {
+                let kind: u32=get_u32(object,length,relocation+8);
+                if kind!=2 && kind!=4 { return false; }
+                relocation+=24;
+            }
+        }
+        section+=1;
+    }
+    let note: usize=elf_integer_abi_manifest(object,length);
+    let table: usize=elf_abi_symtab(object,length);
+    if note==0 || table==0 { return false; }
+    let names: usize=get_u64(object,length,headers+(get_u32(object,length,table+40) as usize)*64+24) as usize;
+    let symbols: usize=get_u64(object,length,table+24) as usize;
+    let entries: u32=get_u32(object,length,note+24);
+    let mut index: u32=0;
+    while index<entries {
+        let record: usize=note+28+index as usize*108;
+        let symbol: usize=symbols+get_u32(object,length,record) as usize*24;
+        if get_u16(object,length,symbol+6)!=0 && elf_name_matches_slice(object,length,
+            names+get_u32(object,length,symbol) as usize,"uefi_main",9) {
+            if get_u32(object,length,record+4)!=5 || get_u32(object,length,record+8)!=5 { return false; }
+            let mut argument: usize=0;
+            while argument<5 {
+                if get_u32(object,length,record+12+argument*4)!=5 { return false; }
+                argument+=1;
+            }
+            return true;
+        }
+        index+=1;
+    }
+    return false;
+}
+
+fn uefi_pe_headers(output:*mut u8,capacity:usize,raw_size:usize,virtual_size:usize,
+    start_raw:usize,start_rva:usize,kernel_size:usize,kernel_raw_size:usize)->bool {
+    let kernel_rva:usize=start_rva+4096;
+    let image_size:usize=kernel_rva+align_to(kernel_size,4096);
+    return put_u16(output,capacity,0,23117) && put_u32(output,capacity,60,128)
+        && put_u32(output,capacity,128,17744) && put_u16(output,capacity,132,34404)
+        && put_u16(output,capacity,134,3) && put_u16(output,capacity,148,240)
+        && put_u16(output,capacity,150,34) && put_u16(output,capacity,152,523)
+        && put_u32(output,capacity,156,(raw_size+4096) as u32)
+        && put_u32(output,capacity,160,kernel_raw_size as u32)
+        && put_u32(output,capacity,168,start_rva as u32) && put_u32(output,capacity,172,4096)
+        && put_u64(output,capacity,176,268435456)
+        && put_u32(output,capacity,184,4096) && put_u32(output,capacity,188,512)
+        && put_u32(output,capacity,208,image_size as u32) && put_u32(output,capacity,212,512)
+        && put_u16(output,capacity,220,10) && put_u16(output,capacity,222,320)
+        && put_u32(output,capacity,260,16)
+        && put_u32(output,capacity,304,(start_rva+512) as u32) && put_u32(output,capacity,308,12)
+        && pe_copy_bytes(output,capacity,392,".sotlas",7)
+        && put_u32(output,capacity,400,virtual_size as u32) && put_u32(output,capacity,404,4096)
+        && put_u32(output,capacity,408,raw_size as u32) && put_u32(output,capacity,412,512)
+        && put_u32(output,capacity,428,3758096480)
+        && pe_copy_bytes(output,capacity,432,".start",6)
+        && put_u32(output,capacity,440,4096) && put_u32(output,capacity,444,start_rva as u32)
+        && put_u32(output,capacity,448,4096) && put_u32(output,capacity,452,start_raw as u32)
+        && put_u32(output,capacity,468,1610612768)
+        && pe_copy_bytes(output,capacity,472,".kernel",7)
+        && put_u32(output,capacity,480,kernel_size as u32) && put_u32(output,capacity,484,kernel_rva as u32)
+        && put_u32(output,capacity,488,kernel_raw_size as u32) && put_u32(output,capacity,492,(start_raw+4096) as u32)
+        && put_u32(output,capacity,508,1073741888);
+}
+
+pub fn link_uefi64_bundle(loader:*const u8,loader_size:usize,kernel:*const u8,kernel_size:usize,
+    output:*mut u8,capacity:usize,written:*mut usize)->bool {
+    if written==null { return false; }
+    unsafe{*written=0;}
+    if loader==null || kernel==null || output==null || capacity<16384 || capacity>33554432
+        || loader_size>4194304 || kernel_size>4194304 || !elf_uefi_loader_valid(loader,loader_size)
+        || !validate_elf64_object(kernel,kernel_size) || get_u32(kernel,kernel_size,48)!=4
+        || !elf_kernel_entry_abi(kernel,kernel_size,"kernel_main",11)
+        || elf_kernel_interrupt_abi(kernel,kernel_size)!=1 { return false; }
+    let joined:*mut u8=unsafe{g_pe_link_objects as *mut u8};
+    let provider_offset:usize=align_to(loader_size,16);
+    let provider:*mut u8=unsafe{joined+provider_offset};
+    let mut offsets:[usize;2]=0;
+    let mut lengths:[usize;2]=0;
+    offsets[1]=provider_offset;
+    lengths[0]=loader_size;
+    lengths[1]=2048;
+    let mut loader_length:usize=0;
+    let payload:*mut u8=unsafe{output+512};
+    if !pe_copy_bytes(joined,8388608,0,loader,loader_size)
+        || !pe_import_provider(provider,2048,1024,1073741824)
+        || !link_elf64_executable(joined,unsafe{offsets as *const usize},unsafe{lengths as *const usize},
+            2,"uefi_main",9,null,0,4198400,true,payload,capacity-8192,unsafe{(&mut loader_length) as *mut usize}) { return false; }
+    let memory_size:usize=get_u64(payload,loader_length,104) as usize;
+    if memory_size<loader_length || memory_size>4194304 { return false; }
+    let raw_size:usize=align_to(loader_length,512);
+    let start_raw:usize=512+raw_size;
+    let start_rva:usize=4096+align_to(memory_size,4096);
+    if start_raw>capacity-8192 || !pe_import_provider(provider,2048,1024,start_rva)
+        || !link_elf64_executable(joined,unsafe{offsets as *const usize},unsafe{lengths as *const usize},
+            2,"uefi_main",9,null,0,4198400,true,payload,capacity-8192,unsafe{(&mut loader_length) as *mut usize}) { return false; }
+    let entry:u64=get_u64(payload,loader_length,24);
+    if entry<4198400 || entry-4198400>=loader_length as u64 { return false; }
+    let entry_rva:u32=(entry-4194304) as u32;
+    let mut index:usize=0;
+    while index<512 { unsafe{*(output+index)=0;} index+=1; }
+    index=512+loader_length;
+    while index<start_raw+4096 { unsafe{*(output+index)=0;} index+=1; }
+    let mut kernel_offset:usize=0;
+    let mut linked_kernel:usize=kernel_size;
+    let mut kernel_length:usize=0;
+    let kernel_raw:usize=start_raw+4096;
+    if !link_elf64_executable(kernel,unsafe{(&kernel_offset) as *const usize},
+        unsafe{(&linked_kernel) as *const usize},1,"kernel_main",11,null,0,4194304,true,
+        unsafe{output+kernel_raw},capacity-kernel_raw,unsafe{(&mut kernel_length) as *mut usize}) { return false; }
+    let kernel_raw_size:usize=align_to(kernel_length,512);
+    if kernel_raw_size>capacity-kernel_raw || kernel_length>8388608
+        || get_u64(unsafe{output+kernel_raw},kernel_length,104)>33554432 { return false; }
+    index=kernel_length;
+    while index<kernel_raw_size { unsafe{*(output+kernel_raw+index)=0;} index+=1; }
+    // Preserve the EFI nonvolatile registers not preserved by the internal SysV
+    // ABI. The entry passes the embedded ELF range and a stack-switch thunk.
+    if !uefi_pe_headers(output,capacity,raw_size,memory_size,start_raw,start_rva,kernel_length,kernel_raw_size)
+        || !pe_copy_bytes(output,capacity,start_raw+0,"\xfc\x57\x56\x48\x81\xec\xa8\x00\x00\x00\xf3\x0f\x7f\xb4\x24\x00\x00\x00\x00\xf3\x0f\x7f\xbc\x24",24)
+        || !pe_copy_bytes(output,capacity,start_raw+24,"\x10\x00\x00\x00\xf3\x44\x0f\x7f\x84\x24\x20\x00\x00\x00\xf3\x44\x0f\x7f\x8c\x24\x30\x00\x00\x00",24)
+        || !pe_copy_bytes(output,capacity,start_raw+48,"\xf3\x44\x0f\x7f\x94\x24\x40\x00\x00\x00\xf3\x44\x0f\x7f\x9c\x24\x50\x00\x00\x00\xf3\x44\x0f\x7f",24)
+        || !pe_copy_bytes(output,capacity,start_raw+72,"\xa4\x24\x60\x00\x00\x00\xf3\x44\x0f\x7f\xac\x24\x70\x00\x00\x00\xf3\x44\x0f\x7f\xb4\x24\x80\x00",24)
+        || !pe_copy_bytes(output,capacity,start_raw+96,"\x00\x00\xf3\x44\x0f\x7f\xbc\x24\x90\x00\x00\x00\x48\x89\xcf\x48\x89\xd6\x48\x8d\x15\x00\x00\x00",24)
+        || !pe_copy_bytes(output,capacity,start_raw+120,"\x00\xb9\x00\x00\x00\x00\x4c\x8d\x05\x00\x00\x00\x00\xe8\x00\x00\x00\x00\xf3\x0f\x6f\xb4\x24\x00",24)
+        || !pe_copy_bytes(output,capacity,start_raw+144,"\x00\x00\x00\xf3\x0f\x6f\xbc\x24\x10\x00\x00\x00\xf3\x44\x0f\x6f\x84\x24\x20\x00\x00\x00\xf3\x44",24)
+        || !pe_copy_bytes(output,capacity,start_raw+168,"\x0f\x6f\x8c\x24\x30\x00\x00\x00\xf3\x44\x0f\x6f\x94\x24\x40\x00\x00\x00\xf3\x44\x0f\x6f\x9c\x24",24)
+        || !pe_copy_bytes(output,capacity,start_raw+192,"\x50\x00\x00\x00\xf3\x44\x0f\x6f\xa4\x24\x60\x00\x00\x00\xf3\x44\x0f\x6f\xac\x24\x70\x00\x00\x00",24)
+        || !pe_copy_bytes(output,capacity,start_raw+216,"\xf3\x44\x0f\x6f\xb4\x24\x80\x00\x00\x00\xf3\x44\x0f\x6f\xbc\x24\x90\x00\x00\x00\x48\x81\xc4\xa8",24)
+        || !pe_copy_bytes(output,capacity,start_raw+240,"\x00\x00\x00\x5e\x5f\xc3",6)
+        || !put_u32(output,capacity,start_raw+117,4096-121)
+        || !put_u32(output,capacity,start_raw+122,kernel_length as u32)
+        || !put_u32(output,capacity,start_raw+129,320-133)
+        || !put_u32(output,capacity,start_raw+134,entry_rva-(start_rva as u32+138))
+        || !pe_copy_bytes(output,capacity,start_raw+320,
+            "\xfa\xfc\x48\x85\xc9\x74\x13\x4c\x89\xc4\x48\x83\xe4\xf0\x31\xed\x89\xd7\x48\xc1\xea\x20\x89\xd6\xff\xd1\xfa\xf4\xeb\xfc",30)
+        || !put_u32(output,capacity,start_raw+512,start_rva as u32)
+        || !put_u32(output,capacity,start_raw+516,12)
+        || !put_u16(output,capacity,start_raw+520,41504)
+        || !put_u64(output,capacity,start_raw+544,268435456)
+        || !pe_windows_thunk(output,capacity,start_raw+2656,start_rva+2656,0,11) { return false; }
+    unsafe{*written=kernel_raw+kernel_raw_size;}
+    return true;
+}
+
 // The assembler-text path supports the scalar function subset below. A narrow
 // direct ELF object writer and a narrow single-object linker are defined above;
 // broader link layouts and object formats remain separate stages.
