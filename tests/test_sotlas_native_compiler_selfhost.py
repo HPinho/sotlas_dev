@@ -2510,7 +2510,10 @@ class TestSotlasNativeCompilerSelfhost(unittest.TestCase):
         main_text = main_file.read_text(encoding="utf-8")
         self.assertIn("node.str_offset = tok.span.offset;", parser_text)
         self.assertIn("node.str_len = tok.span.length;", parser_text)
-        self.assertIn("alloc_text_node(AstKind::ExprIdent, tok)", parser_text)
+        identifier_path = parser_text.split("pub fn parse_identifier_path", 1)[1].split(
+            "pub fn append_using_statement", 1
+        )[0]
+        self.assertIn("return self.alloc_text_node(AstKind::ExprIdent,first);", identifier_path)
         self.assertIn("alloc_text_node(AstKind::ExprLiteral, tok)", parser_text)
         self.assertIn("pub source: *const u8;", emitter_text)
         self.assertIn("pub fn write_source_slice", emitter_text)
@@ -2968,16 +2971,20 @@ class TestSotlasNativeCompilerSelfhost(unittest.TestCase):
         ast_text = ast_file.read_text(encoding="utf-8")
         parser_text = parser_file.read_text(encoding="utf-8")
         self.assertIn("ExprPath = 31", ast_text)
-        self.assertIn("self.match_token(TokenKind::DColon)", parser_text)
-        self.assertIn("let path_node: usize = self.alloc_node(AstKind::ExprPath", parser_text)
-        self.assertIn("self.set_node_text_range(path_node, tok, path_end)", parser_text)
-        self.assertIn("callee_node = path_node;", parser_text)
+        identifier_path = parser_text.split("pub fn parse_identifier_path", 1)[1].split(
+            "pub fn append_using_statement", 1
+        )[0]
+        self.assertIn("while self.match_token(TokenKind::DColon)", identifier_path)
+        self.assertIn("last=self.advance();", identifier_path)
+        self.assertIn("self.alloc_node(AstKind::ExprPath,first.span)", identifier_path)
+        self.assertIn("self.set_node_text_range(path,first,last)", identifier_path)
+        self.assertIn("return path;", identifier_path)
         # Qualified paths flow through the same call builder as method chains.
         # Check both links so extracting the builder cannot hide a detached callee.
         primary = parser_text.split("pub fn parse_primary_expression", 1)[1].split(
             "pub fn parse_call_suffix", 1
         )[0]
-        self.assertIn("let mut current_expr: usize = callee_node;", primary)
+        self.assertIn("let mut current_expr: usize = self.parse_identifier_path(tok);", primary)
         self.assertIn("self.parse_call_suffix(current_expr,tok.span)", primary)
         call_builder = parser_text.split("pub fn parse_call_suffix", 1)[1].split(
             "pub fn parse_postfix_expression", 1
