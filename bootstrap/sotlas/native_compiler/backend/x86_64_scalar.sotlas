@@ -5601,7 +5601,7 @@ pub fn link_uefi64_bundle(loader:*const u8,loader_size:usize,kernel:*const u8,ke
     let entry_rva:u32=(entry-4194304) as u32;
     let mut index:usize=0;
     while index<512 { unsafe{*(output+index)=0;} index+=1; }
-    index=512+loader_length;
+    index=loader_length+512;
     while index<start_raw+4096 { unsafe{*(output+index)=0;} index+=1; }
     let mut kernel_offset:usize=0;
     let mut linked_kernel:usize=kernel_size;
