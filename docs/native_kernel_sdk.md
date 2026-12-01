@@ -34,6 +34,7 @@ Windows, from the installed SDK directory:
 | Collections | `--collections` | `examples/native_kernel_collections` |
 | Virtual memory | `--vm` | `examples/native_kernel_vm` |
 | Integrated foundation | `--foundation` | `examples/native_kernel_foundation` |
+| Ring-3 process foundation (shell build) | `--processes` | `examples/native_kernel_processes` |
 
 PowerShell uses the profile name in the first column's corresponding source
 suffix: `boot`, `interrupts`, `memory`, `heap`, `collections`, `vm`, `foundation`.
@@ -91,9 +92,11 @@ hosted syscalls rather than silently treating OS calls as hardware operations.
 The [boot contract](native_kernel_boot.md) defines entry ABI, memory ranges,
 reserved intrinsic names and rejection rules. The
 [foundation contract](native_kernel_foundation.md) defines its runtime limits.
-The SDK also includes a [UEFI boot example](native_kernel_uefi.md) with its
-own OVMF gate. General ownership/lifetime parity, SMP, scheduling, userspace
-and hardware drivers are separate work.
+The SDK includes a [UEFI boot example](native_kernel_uefi.md) with its
+own OVMF gate and a [two-process profile](native_kernel_processes.md)
+with isolated ring-3 execution and PIT preemption. General
+ownership/lifetime parity, SMP, loading and scheduling arbitrary user
+programs, and hardware drivers are separate work.
 
 CI attaches images/logs as `sotlas-kernel-sdk-linux`, `sotlas-kernel-sdk-windows`
 and `sotlas-kernel-sdk-macos`. Use artifacts from a fully green run matching the

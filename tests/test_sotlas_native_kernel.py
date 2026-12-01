@@ -24,6 +24,7 @@ VM_OPERATIONS=(
     ('sotlas_x86_load_cr3','address:usize','4096',b'\x0f\x22\xd8'),
     ('sotlas_x86_invlpg','address:usize','4096',b'\x0f\x01\x38'),
     ('sotlas_x86_enable_page_protection','','',b'\x0f\x32'),
+    ('sotlas_x86_user_tables','descriptor:*const u8','null',b'\x0f\x01\x10\x66\xb8\x28\x00\x0f\x00\xd8'),
 )
 
 
@@ -56,8 +57,10 @@ let item:Record63=identity(Record63{value:42});return item.value;}'''
                 self.compile(name+'_wrong',declaration.replace('->i64','->u32')+
                              f'pub fn main_entry()->u32{{unsafe{{{call};}}return 42;}}',False)
                 if params:
-                    self.compile(name+'_wrong_arg',declaration.replace(':usize',':u32')+
-                                 f'pub fn main_entry()->u32{{unsafe{{{call};}}return 42;}}',False)
+                    wrong = f'@extern(C) fn {name}({params.split(":")[0]}:u32)->i64;'
+                    wrong_arg = '0' if args == 'null' else args
+                    self.compile(name+'_wrong_arg',wrong+
+                                 f'pub fn main_entry()->u32{{unsafe{{{name}({wrong_arg});}}return 42;}}',False)
                 for mode in ('--link-exe','--link-pe','--link-macho'):
                     output=obj.with_suffix('.'+mode[2:])
                     result=subprocess.run([str(self.producer),mode,str(obj),str(output),'main_entry'],

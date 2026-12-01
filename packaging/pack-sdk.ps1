@@ -23,7 +23,7 @@ foreach ($name in @('build_native.sh','build_native.ps1','test_native.sh','test_
 foreach ($name in @('install-sdk.sh','install-sdk.ps1')) {Copy-Sdk "packaging/$name"}
 foreach ($name in @('native_json.md','native_narrow_division.md','native_seed_workflow.md','native_ui_snapshots.md','native_ui_editing.md','native_ui_layout.md','native_vscode_sdk.md','native_tensor_ops.md','native_csv.md')) {Copy-Sdk "docs/$name"}
 foreach ($file in Get-ChildItem (Join-Path $repository 'docs') -Filter 'native_kernel*.md') {Copy-Sdk ('docs/'+$file.Name)}
-foreach ($kernelProfile in @('boot','interrupts','memory','heap','collections','vm','foundation')) {
+foreach ($kernelProfile in @('boot','interrupts','memory','heap','collections','vm','foundation','processes')) {
     Copy-Sdk "examples/native_kernel_$kernelProfile/main.sotlas";Copy-Sdk "examples/native_kernel_$kernelProfile/README.md"
 }
 foreach ($name in @('loader.sotlas','kernel.sotlas','README.md')) {Copy-Sdk "examples/native_uefi_boot/$name"}

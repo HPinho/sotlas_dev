@@ -3258,7 +3258,7 @@ pub fn emit_elf64_module_object(
                         return false;
                     }
                 } else if instruction.opcode == TargetOpcode::SystemOp {
-                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=46 {
+                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=47 {
                         platform_flags=platform_flags | 4;
                         let operation:u64=instruction.immediate_bits;
                         let expected:u32=target_bare_operand_count(operation);
@@ -3285,6 +3285,11 @@ pub fn emit_elf64_module_object(
                                 if operation==44 { opcode=836248079; }
                                 if !append_object_u32(output,capacity,&mut code,opcode)
                                     || !append_object_byte(output,capacity,&mut code,192) { return false; }
+                            } else if operation==47 {
+                                // LGDT [RAX]; MOV AX,0x28; LTR AX; XOR EAX,EAX.
+                                if !append_object_u32(output,capacity,&mut code,1712324879)
+                                    || !append_object_u32(output,capacity,&mut code,251668664)
+                                    || !append_object_u32(output,capacity,&mut code,3224492032) { return false; }
                             } else {
                                 // Preserve RBX around CPUID. If extended CPUID advertises NX,
                                 // set EFER.NXE and CR0.WP, returning 1. Otherwise return 0.

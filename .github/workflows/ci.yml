@@ -423,6 +423,10 @@ jobs:
       if: matrix.target == 'linux'
       shell: bash
       run: bash 'build/sdk installed/scripts/build_uefi.sh' 'build/sdk installed/bin/sotlas-native' build/uefi-boot --run
+    - name: Boot installed Sotlas ring 3 process example
+      if: matrix.target == 'linux'
+      shell: bash
+      run: bash 'build/sdk installed/scripts/build_kernel.sh' 'build/sdk installed/bin/sotlas-native' build/kernel-processes --processes --run
     - name: Set up Node.js for installed native VSIX validation
       uses: actions/setup-node@v4
       with:

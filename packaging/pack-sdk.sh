@@ -26,7 +26,7 @@ for name in build_native.sh build_native.ps1 test_native.sh test_native.ps1 veri
 cp "$repository"/packaging/install-sdk.{sh,ps1} "$bundle/packaging/"
 for name in native_json.md native_narrow_division.md native_seed_workflow.md native_ui_snapshots.md native_ui_editing.md native_ui_layout.md native_vscode_sdk.md native_tensor_ops.md native_csv.md; do cp "$repository/docs/$name" "$bundle/docs/"; done
 cp "$repository"/docs/native_kernel*.md "$bundle/docs/"
-for profile in boot interrupts memory heap collections vm foundation; do
+for profile in boot interrupts memory heap collections vm foundation processes; do
     mkdir -p "$bundle/examples/native_kernel_$profile"
     cp "$repository/examples/native_kernel_$profile/"{main.sotlas,README.md} "$bundle/examples/native_kernel_$profile/"
 done

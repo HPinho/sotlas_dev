@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 1 || $# -gt 4 ]]; then
-    echo 'Usage: bash scripts/build_kernel.sh NATIVE_COMPILER [FRESH_OUTPUT_DIRECTORY] [--run] [--interrupts|--memory|--heap|--collections|--vm|--foundation]' >&2
+    echo 'Usage: bash scripts/build_kernel.sh NATIVE_COMPILER [FRESH_OUTPUT_DIRECTORY] [--run] [--interrupts|--memory|--heap|--collections|--vm|--foundation|--processes]' >&2
     exit 1
 fi
 run=false
@@ -12,6 +12,7 @@ heap=false
 collections=false
 vm=false
 foundation=false
+processes=false
 for option in "${@:3}"; do
     case "$option" in
         --run) [[ $run == false ]] || exit 1; run=true ;;
@@ -21,6 +22,7 @@ for option in "${@:3}"; do
         --collections) [[ $collections == false ]] || exit 1; collections=true ;;
         --vm) [[ $vm == false ]] || exit 1; vm=true ;;
         --foundation) [[ $foundation == false ]] || exit 1; foundation=true ;;
+        --processes) [[ $processes == false ]] || exit 1; processes=true ;;
         *) echo "Unknown kernel option: $option" >&2; exit 1 ;;
     esac
 done
@@ -29,6 +31,7 @@ done
 [[ $collections == false || ( $heap == false && $memory == false && $interrupts == false ) ]] || { echo 'Choose one kernel profile.' >&2; exit 1; }
 [[ $vm == false || ( $collections == false && $heap == false && $memory == false && $interrupts == false ) ]] || { echo 'Choose one kernel profile.' >&2; exit 1; }
 [[ $foundation == false || ( $memory == false && $heap == false && $collections == false && $vm == false && $interrupts == false ) ]] || { echo 'Choose one kernel profile.' >&2; exit 1; }
+[[ $processes == false || ( $foundation == false && $collections == false && $heap == false && $memory == false && $vm == false && $interrupts == false ) ]] || { echo 'Choose one kernel profile.' >&2; exit 1; }
 if [[ $collections == true ]]; then heap=true; fi
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compiler="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -50,11 +53,15 @@ if [[ $heap == true ]]; then example=native_kernel_heap; fi
 if [[ $collections == true ]]; then example=native_kernel_collections; fi
 if [[ $vm == true ]]; then example=native_kernel_vm; fi
 if [[ $foundation == true ]]; then example=native_kernel_foundation; fi
+if [[ $processes == true ]]; then example=native_kernel_processes; fi
 cp "$repository/examples/$example/main.sotlas" "$output/src/main.sotlas"
 cp "$repository/runtime/native/kernel_x86.sotlas" "$output/src/sotlas/runtime/kernel_x86.sotlas"
-if [[ $memory == true || $heap == true || $vm == true || $foundation == true ]]; then
+if [[ $memory == true || $heap == true || $vm == true || $foundation == true || $processes == true ]]; then
     cp "$repository/runtime/native/pages.sotlas" "$output/src/sotlas/runtime/pages.sotlas"
     cp "$repository/runtime/native/kernel_memory.sotlas" "$output/src/sotlas/runtime/kernel_memory.sotlas"
+fi
+if [[ $processes == true ]]; then
+    cp "$repository/runtime/native/kernel_user.sotlas" "$output/src/sotlas/runtime/kernel_user.sotlas"
 fi
 if [[ $vm == true || $foundation == true ]]; then
     cp "$repository/runtime/native/kernel_vm.sotlas" "$output/src/sotlas/runtime/kernel_vm.sotlas"
@@ -115,7 +122,11 @@ if [[ -n "$qemu" ]]; then
     set -e
     cat "$output/serial.log"
     [[ $status -eq 85 ]] || { echo "Kernel boot failed: QEMU exit $status, expected 85." >&2; exit 1; }
-    if [[ $foundation == true ]]; then
+    if [[ $processes == true ]]; then
+        grep -Fxq 'SOTLAS: ring3 calls and timer switching OK' "$output/serial.log"
+        grep -Fxq 'SOTLAS: kernel page fault isolated and both tasks reclaimed' "$output/serial.log"
+        echo 'Kernel processes verified: separate user roots, preemption, INT 0x80, fault isolation and page reclamation.'
+    elif [[ $foundation == true ]]; then
         grep -Fxq 'SOTLAS: foundation initramfs and VM OK' "$output/serial.log"
         grep -Fxq 'SOTLAS: foundation IRQ and data OK' "$output/serial.log"
         grep -Fxq 'SOTLAS: foundation reclaim and ownership OK' "$output/serial.log"
