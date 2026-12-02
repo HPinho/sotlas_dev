@@ -70,7 +70,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Native resource acquisition | Attach a consuming function, associated function or receiver method to a lexical [`using` binding](native_scoped_resources.md#compiler-managed-acquisitions). |
 | Native UEFI boot | Build an [EFI application](native_kernel_uefi.md) that loads a separately linked Sotlas kernel, exits boot services and passes the firmware memory map. |
 | Native process foundation | Load [two independent Sotlas ELF programs](native_kernel_processes.md), preempt them through the PIT, handle user calls and resume the surviving task after a page fault. |
-| Native block device driver | Discover [legacy VirtIO block storage](native_kernel_virtio.md) over PCI, submit DMA requests, handle INTx completions and read or write sectors with the freestanding Sotlas kernel. |
+| Native block device driver | Discover [VirtIO block storage](native_kernel_virtio.md) over legacy PCI port I/O or modern PCI MMIO, submit DMA requests, handle INTx completions and read or write sectors with the freestanding Sotlas kernel. |
 
 See the [ABI](native_embedded_abi.md), [libraries](native_static_libraries.md),
 [targets](native_library_targets.md), [module builds](native_module_builds.md)

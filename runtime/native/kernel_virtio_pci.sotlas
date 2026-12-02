@@ -1,0 +1,223 @@
+module sotlas::runtime::kernel_virtio_pci;
+
+import sotlas::runtime::kernel_vm::*;
+import sotlas::runtime::kernel_x86::*;
+
+@extern(C) pub fn sotlas_x86_in32(port:u16)->i64;
+@extern(C) pub fn sotlas_x86_out16(port:u16,value:u16)->i64;
+
+pub struct NativeVirtioPci {
+    pub window:usize;
+    pub common:usize;
+    pub notify:usize;
+    pub notify_length:usize;
+    pub notify_multiplier:usize;
+    pub isr:usize;
+    pub config:usize;
+}
+
+pub fn native_virtio_pci_empty()->NativeVirtioPci {
+    return NativeVirtioPci{window:0,common:0,notify:0,notify_length:0,
+        notify_multiplier:0,isr:0,config:0};
+}
+
+pub fn native_pci_read(device:u32,register:u32)->u32 {
+    unsafe {
+        sotlas_x86_out32(0xcf8,device|register);
+        return sotlas_x86_in32(0xcfc) as u32;
+    }
+}
+
+pub fn native_pci_command(device:u32,command:u16)->void {
+    unsafe { sotlas_x86_out32(0xcf8,device|4);sotlas_x86_out16(0xcfc,command); }
+    return;
+}
+
+fn pci_write(device:u32,register:u32,value:u32)->void {
+    unsafe { sotlas_x86_out32(0xcf8,device|register);sotlas_x86_out32(0xcfc,value); }
+    return;
+}
+
+// Memory decoding and bus mastering must be disabled around sizing.
+// Accept assigned 32-bit or 64-bit memory BARs entirely below 4 GiB.
+fn pci_bar_region(device:u32,bar:u32,offset:usize,length:usize)->usize {
+    let mut index:u32=0;
+    while index<6 {
+        let register:u32=16+4*index;
+        let low:u32=native_pci_read(device,register);
+        let wide:bool=(low&7)==4;
+        if index==bar {
+            if (low&7)!=0 && !wide { return 0; }
+            if wide && (index==5 || native_pci_read(device,register+4)!=0) { return 0; }
+            let base:usize=(low&0xffff_fff0) as usize;
+            if base<NATIVE_VM_BASE { return 0; }
+            pci_write(device,register,0xffff_ffff);
+            if wide { pci_write(device,register+4,0xffff_ffff); }
+            let mask:u32=native_pci_read(device,register)&0xffff_fff0;
+            let mut high:u32=0xffff_ffff;
+            if wide {
+                high=native_pci_read(device,register+4);
+                pci_write(device,register+4,0);
+            }
+            pci_write(device,register,low);
+            if mask==0 || high!=0xffff_ffff { return 0; }
+            let size:usize=4294967296-(mask as usize);
+            if (size&(size-1))!=0 || base%size!=0 || size>4294967296-base
+                || length>size || offset>size-length { return 0; }
+            return base+offset;
+        }
+        index+=1;
+        if wide { index+=1; }
+    }
+    return 0;
+}
+
+pub fn native_virtio_pci_unmap(regs:&NativeVirtioPci)->bool {
+    let mut unmapped:bool=true;
+    if regs.common!=0 && native_kernel_vm_unmap(regs.window)==0 { unmapped=false; }
+    if regs.notify!=0 && native_kernel_vm_unmap(regs.window+4096)==0 { unmapped=false; }
+    if regs.isr!=0 && native_kernel_vm_unmap(regs.window+8192)==0 { unmapped=false; }
+    if regs.config!=0 && native_kernel_vm_unmap(regs.window+12288)==0 { unmapped=false; }
+    return unmapped;
+}
+
+fn pci_map_capabilities(device:u32,regs:&mut NativeVirtioPci)->bool {
+    if (native_pci_read(device,4)&0x0010_0000)==0 { return false; }
+    let mut cap:u32=native_pci_read(device,52)&255;
+    let mut seen:u64=0;
+    while cap!=0 {
+        if cap<64 || cap>252 || cap%4!=0 { return false; }
+        let bit:u64=(1 as u64)<<((cap/4) as u64);
+        if (seen&bit)!=0 { return false; }
+        seen=seen|bit;
+        let header:u32=native_pci_read(device,cap);
+        let kind:u32=header>>24;
+        if (header&255)==9 && kind>=1 && kind<=4 {
+            let cap_length:u32=(header>>16)&255;
+            if cap_length<16 || cap_length>256-cap { return false; }
+            let bar:u32=native_pci_read(device,cap+4)&255;
+            let offset:usize=native_pci_read(device,cap+8) as usize;
+            let length:usize=native_pci_read(device,cap+12) as usize;
+            let mut required:usize=56;
+            let mut align:usize=4;
+            if kind==2 {
+                if cap_length<20 { return false; }
+                required=2;align=2;
+            }
+            if kind==3 { required=1;align=1; }
+            if kind==4 { required=8; }
+            if length<required { return false; }
+            let address:usize=pci_bar_region(device,bar,offset,length);
+            if address==0 || address%align!=0 || required>4096-address%4096 { return false; }
+            if (kind==1 && regs.common!=0) || (kind==2 && regs.notify!=0)
+                || (kind==3 && regs.isr!=0) || (kind==4 && regs.config!=0) { return false; }
+            let page:usize=regs.window+((kind-1) as usize)*4096;
+            if !native_kernel_vm_map(page,address-address%4096,NATIVE_VM_MMIO) { return false; }
+            let mapped:usize=page+address%4096;
+            if kind==1 { regs.common=mapped; }
+            if kind==2 {
+                regs.notify=mapped;
+                regs.notify_length=length;
+                regs.notify_multiplier=native_pci_read(device,cap+16) as usize;
+            }
+            if kind==3 { regs.isr=mapped; }
+            if kind==4 { regs.config=mapped; }
+        }
+        cap=(header>>8)&255;
+    }
+    return regs.common!=0 && regs.notify!=0 && regs.isr!=0 && regs.config!=0;
+}
+
+pub fn native_virtio_pci_map(device:u32,window:usize)->NativeVirtioPci {
+    let mut regs:NativeVirtioPci=native_virtio_pci_empty();
+    if window<NATIVE_VM_BASE || window>NATIVE_VM_END-16384 || window%4096!=0 { return regs; }
+    regs.window=window;
+    if pci_map_capabilities(device,&mut regs) { return regs; }
+    native_virtio_pci_unmap(&regs);
+    return native_virtio_pci_empty();
+}
+
+pub fn native_virtio_pci_reset(common:usize)->bool {
+    unsafe {
+        let status:*mut u8=(common+20) as *mut u8;
+        *status=0;
+        let mut retry:u32=0;
+        while retry<10000 {
+            if *status==0 { return true; }
+            retry+=1;
+        }
+    }
+    return false;
+}
+
+pub fn native_virtio_pci_features(common:usize)->bool {
+    unsafe {
+        let status:*mut u8=(common+20) as *mut u8;
+        *status=1;
+        *status=3;
+        *(common as *mut u32)=0;
+        if (*((common+4) as *const u32)&32)!=0 { return false; }
+        *(common as *mut u32)=1;
+        if (*((common+4) as *const u32)&1)==0 { return false; }
+        *((common+8) as *mut u32)=0;
+        *((common+12) as *mut u32)=0;
+        *((common+8) as *mut u32)=1;
+        *((common+12) as *mut u32)=1;
+        *status=11;
+        return (*status&0xcf)==11;
+    }
+}
+
+pub fn native_virtio_pci_capacity(regs:&NativeVirtioPci)->u64 {
+    unsafe {
+        let revision:*const u8=(regs.common+21) as *const u8;
+        let low_word:*const u32=regs.config as *const u32;
+        let high_word:*const u32=(regs.config+4) as *const u32;
+        let mut retry:u32=0;
+        while retry<32 {
+            let generation:u8=*revision;
+            let low:u32=*low_word;
+            let high:u32=*high_word;
+            if *revision==generation { return (low as u64)|((high as u64)<<32); }
+            retry+=1;
+        }
+    }
+    return 0;
+}
+
+pub fn native_virtio_pci_queue_size(common:usize)->u16 {
+    unsafe {
+        *((common+22) as *mut u16)=0;
+        if *((common+28) as *const u16)!=0 { return 0; }
+        let maximum:u16=*((common+24) as *const u16);
+        if maximum>256 { return 256; }
+        return maximum;
+    }
+}
+
+pub fn native_virtio_pci_notify_address(regs:&NativeVirtioPci)->usize {
+    let index:usize=unsafe{*((regs.common+30) as *const u16)} as usize;
+    let offset:usize=index*regs.notify_multiplier;
+    if offset>regs.notify_length-2 || offset>4094-regs.notify%4096 || offset%2!=0 { return 0; }
+    return regs.notify+offset;
+}
+
+fn write_dma_address(register:usize,address:usize)->void {
+    unsafe {
+        *(register as *mut u32)=address as u32;
+        *((register+4) as *mut u32)=(address>>32) as u32;
+    }
+    return;
+}
+
+pub fn native_virtio_pci_enable(common:usize,count:u16,queue:usize,used:usize)->bool {
+    unsafe {
+        *((common+24) as *mut u16)=count;
+        write_dma_address(common+32,queue);
+        write_dma_address(common+40,queue+(count as usize)*16);
+        write_dma_address(common+48,used);
+        *((common+28) as *mut u16)=1;
+        *((common+20) as *mut u8)=15;
+        return (*((common+20) as *const u8)&0xcf)==15;
+    }
+}

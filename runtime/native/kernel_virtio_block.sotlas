@@ -2,15 +2,16 @@ module sotlas::runtime::kernel_virtio_block;
 
 import sotlas::runtime::kernel_x86::*;
 import sotlas::runtime::kernel_memory::*;
+import sotlas::runtime::kernel_virtio_pci::*;
 import sotlas::runtime::pages::*;
 
 @extern(C) fn sotlas_x86_in16(port:u16)->i64;
-@extern(C) fn sotlas_x86_in32(port:u16)->i64;
-@extern(C) fn sotlas_x86_out16(port:u16,value:u16)->i64;
 
 pub const NATIVE_BLOCK_SECTOR_BYTES:usize=512;
 
 static mut irq_port:u16=0;
+static mut irq_device:u32=0;
+static mut irq_mmio:usize=0;
 static mut irq_line:u32=0;
 static mut irq_generation:u64=0;
 
@@ -18,6 +19,8 @@ pub struct NativeVirtioBlock {
     pub span:NativePageSpan;
     pub port:u16;
     pub pci:u32;
+    pub modern:NativeVirtioPci;
+    pub notify:usize;
     pub command:u16;
     pub master_mask:u8;
     pub slave_mask:u8;
@@ -30,26 +33,17 @@ pub struct NativeVirtioBlock {
 }
 
 fn block_empty()->NativeVirtioBlock {
-    return NativeVirtioBlock{span:native_page_invalid(),port:0,pci:0,command:0,master_mask:0,
+    return NativeVirtioBlock{span:native_page_invalid(),port:0,pci:0,
+        modern:native_virtio_pci_empty(),notify:0,command:0,master_mask:0,
         slave_mask:0,queue:0,used:0,queue_size:0,next:0,sectors:0,failed:false};
 }
 
-fn pci_read(device:u32,register:u32)->u32 {
-    unsafe {
-        sotlas_x86_out32(3320,device|register);
-        return sotlas_x86_in32(3324) as u32;
-    }
-}
-
-fn pci_command(device:u32,command:u16)->void {
-    unsafe { sotlas_x86_out32(3320,device|4);sotlas_x86_out16(3324,command); }
-}
-
-fn find_block_device()->u32 {
+fn find_block_device(modern:bool)->u32 {
     let mut device:u32=0;
     while device<256 {
         let address:u32=0x8000_0000|(device<<8);
-        if pci_read(address,0)==0x1001_1af4 { return address; }
+        let id:u32=native_pci_read(address,0);
+        if id==0x1001_1af4 || (modern && id==0x1042_1af4) { return address; }
         device+=1;
     }
     return 0;
@@ -61,7 +55,8 @@ fn block_capacity(port:u16)->u64 {
     return low|(high<<32);
 }
 
-fn block_reset(port:u16)->bool {
+fn block_reset(port:u16,common:usize)->bool {
+    if common!=0 { return native_virtio_pci_reset(common); }
     unsafe {
         sotlas_x86_out8(port+18,0);
         let mut attempt:u32=0;
@@ -73,56 +68,109 @@ fn block_reset(port:u16)->bool {
     return false;
 }
 
+fn block_clear_interrupt(port:u16,isr:usize)->u8 {
+    if isr!=0 { return unsafe{*(isr as *const u8)}; }
+    return unsafe{sotlas_x86_in8(port+19)} as u8;
+}
+
 // Requires the Multiboot IDT/PIC, a running PIT and a live page allocator.
-// Only the boot processor may open or use this single legacy PCI queue.
+// Only the boot processor may open or use this single PCI queue.
 pub fn native_virtio_block_open()->NativeVirtioBlock {
-    if unsafe{irq_port}!=0 { return block_empty(); }
-    let device:u32=find_block_device();
+    return native_virtio_block_open_at(0);
+}
+
+// Reserve four adjacent virtual pages for a modern device's MMIO registers.
+pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
+    if unsafe{irq_device}!=0 { return block_empty(); }
+    let device:u32=find_block_device(window!=0);
     if device==0 { return block_empty(); }
-    let bar:u32=pci_read(device,16);
-    let io_base:u32=bar&0xffff_fffc;
-    let interrupt:u32=pci_read(device,60);
+    let interrupt:u32=native_pci_read(device,60);
     let line:u32=interrupt&255;
-    if (bar&1)==0 || io_base==0 || io_base>65504 || line<3 || line>15
-        || ((interrupt>>8)&255)==0 { return block_empty(); }
-    let port:u16=io_base as u16;
-    let command:u16=pci_read(device,4) as u16;
-    pci_command(device,(command&0xfbff)|5);
-    if !block_reset(port) { pci_command(device,command);return block_empty(); }
-    unsafe {
-        sotlas_x86_out8(port+18,3);
-        sotlas_x86_out16(port+14,0);
+    if line<3 || line>15 || ((interrupt>>8)&255)==0 { return block_empty(); }
+    let command:u16=native_pci_read(device,4) as u16;
+    let mut port:u16=0;
+    let mut regs:NativeVirtioPci=native_virtio_pci_empty();
+    if native_pci_read(device,0)==0x1042_1af4 {
+        native_pci_command(device,(command&0xfff8)|1024);
+        regs=native_virtio_pci_map(device,window);
+        if regs.common==0 {
+            native_pci_command(device,command);return block_empty();
+        }
+        native_pci_command(device,(command&0xfbff)|6);
+    } else {
+        let bar:u32=native_pci_read(device,16);
+        let io_base:u32=bar&0xffff_fffc;
+        if (bar&1)==0 || io_base==0 || io_base>65504 { return block_empty(); }
+        port=io_base as u16;
+        native_pci_command(device,(command&0xfbff)|5);
     }
-    let features:u32=unsafe{sotlas_x86_in32(port)} as u32;
-    let count:u16=unsafe{sotlas_x86_in16(port+12)} as u16;
-    let sectors:u64=block_capacity(port);
-    if (features&32)!=0 || count<4 || count>256 || (count&(count-1))!=0
-        || sectors==0 || block_capacity(port)!=sectors {
-        block_reset(port);pci_command(device,command);return block_empty();
+    if !block_reset(port,regs.common) {
+        native_pci_command(device,command);native_virtio_pci_unmap(&regs);return block_empty();
+    }
+    let mut count:u16=0;
+    let mut sectors:u64=0;
+    let mut notify:usize=0;
+    if regs.common!=0 {
+        if native_virtio_pci_features(regs.common) {
+            count=native_virtio_pci_queue_size(regs.common);
+            notify=native_virtio_pci_notify_address(&regs);
+            if notify!=0 { sectors=native_virtio_pci_capacity(&regs); }
+        }
+    } else {
+        unsafe {
+            sotlas_x86_out8(port+18,3);
+            sotlas_x86_out16(port+14,0);
+        }
+        if (unsafe{sotlas_x86_in32(port)}&32)==0 {
+            count=unsafe{sotlas_x86_in16(port+12)} as u16;
+            sectors=block_capacity(port);
+            if block_capacity(port)!=sectors { sectors=0; }
+        }
+    }
+    if count<4 || count>256 || (count&(count-1))!=0 || sectors==0 {
+        block_reset(port,regs.common);
+        native_pci_command(device,command);native_virtio_pci_unmap(&regs);return block_empty();
     }
 
     let span:NativePageSpan=native_kernel_pages_allocate(4,1,true);
     let queue:usize=native_kernel_page_address(span);
     if queue==0 {
-        block_reset(port);pci_command(device,command);return block_empty();
+        block_reset(port,regs.common);
+        native_pci_command(device,command);native_virtio_pci_unmap(&regs);return block_empty();
     }
     let available_bytes:usize=(count as usize)*18+6;
     let used:usize=queue+((available_bytes+4095)/4096)*4096;
     let flags:u64=native_kernel_interrupts_disable();
     let master:u8=unsafe{sotlas_x86_in8(33)} as u8;
     let slave:u8=unsafe{sotlas_x86_in8(161)} as u8;
-    unsafe {
-        sotlas_x86_out32(port+4,0);
-        sotlas_x86_out32(port+8,(queue/4096) as u32);
-        sotlas_x86_in8(port+19);
-        sotlas_x86_out8(port+18,7);
-        if sotlas_x86_in8(port+18)!=7 {
-            if block_reset(port) { native_kernel_pages_release(span); }
-            pci_command(device,command);
-            native_kernel_interrupts_restore(flags);
-            return block_empty();
+    block_clear_interrupt(port,regs.isr);
+    let mut ready:bool=false;
+    if regs.common!=0 {
+        ready=native_virtio_pci_enable(regs.common,count,queue,used);
+    } else {
+        unsafe {
+            sotlas_x86_out32(port+4,0);
+            sotlas_x86_out32(port+8,(queue/4096) as u32);
+            sotlas_x86_out8(port+18,7);
+            ready=sotlas_x86_in8(port+18)==7;
         }
+    }
+    if !ready {
+        if block_reset(port,regs.common) {
+            native_kernel_pages_release(span);
+            native_pci_command(device,command);
+            native_virtio_pci_unmap(&regs);
+        } else {
+            // A published DMA ring stays pinned after an unconfirmed reset.
+            unsafe{irq_device=device;}
+        }
+        native_kernel_interrupts_restore(flags);
+        return block_empty();
+    }
+    unsafe {
+        irq_device=device;
         irq_port=port;
+        irq_mmio=regs.isr;
         irq_line=line;
         irq_generation=0;
         if line<8 {
@@ -135,16 +183,18 @@ pub fn native_virtio_block_open()->NativeVirtioBlock {
         }
     }
     native_kernel_interrupts_restore(flags);
-    return NativeVirtioBlock{span:span,port:port,pci:device,command:command,master_mask:master,
+    return NativeVirtioBlock{span:span,port:port,pci:device,modern:regs,notify:notify,
+        command:command,master_mask:master,
         slave_mask:slave,queue:queue,used:used,queue_size:count,next:0,sectors:sectors,failed:false};
 }
 
 pub fn native_virtio_block_interrupt(vector:u32,error:u64)->bool {
     let port:u16=unsafe{irq_port};
+    let isr:usize=unsafe{irq_mmio};
     let line:u32=unsafe{irq_line};
-    if port==0 || error!=0 || vector!=32+line { return false; }
+    if (port==0 && isr==0) || error!=0 || vector!=32+line { return false; }
     unsafe {
-        let status:u8=sotlas_x86_in8(port+19) as u8;
+        let status:u8=block_clear_interrupt(port,isr);
         if (status&1)!=0 { irq_generation+=1; }
         if line>=8 { sotlas_x86_out8(160,32); }
         sotlas_x86_out8(32,32);
@@ -164,7 +214,7 @@ fn block_descriptor(slot:usize,address:usize,length:u32,flags:u16,next:u16)->voi
 fn block_request(device:&mut NativeVirtioBlock,sector:u64,source:*const u8,
     destination:*mut u8,length:usize,write:bool)->bool {
     if length!=NATIVE_BLOCK_SECTOR_BYTES || sector>=device.sectors || device.failed
-        || device.port==0 || device.port!=unsafe{irq_port}
+        || device.pci==0 || device.pci!=unsafe{irq_device}
         || native_kernel_page_address(device.span)!=device.queue
         || (write && source==null) || (!write && destination==null) { return false; }
     let flags:u64=native_kernel_interrupts_disable();
@@ -199,7 +249,10 @@ fn block_request(device:&mut NativeVirtioBlock,sector:u64,source:*const u8,
     pulse;
     unsafe { *((avail+2) as *mut u16)=after; }
     pulse;
-    unsafe { sotlas_x86_out16(device.port+16,0); }
+    unsafe {
+        if device.notify!=0 { *(device.notify as *mut u16)=0; }
+        else { sotlas_x86_out16(device.port+16,0); }
+    }
     while (unsafe{irq_generation}==epoch || unsafe{*used_idx}==before)
         && native_kernel_timer_read()-ticks<500 {
         unsafe { sotlas_x86_wait_irq(); }
@@ -237,26 +290,31 @@ pub fn native_virtio_block_write(device:&mut NativeVirtioBlock,sector:u64,
 }
 
 pub fn native_virtio_block_close(device:&mut NativeVirtioBlock)->bool {
-    if device.port==0 || device.port!=unsafe{irq_port}
+    if device.pci==0 || device.pci!=unsafe{irq_device}
         || native_kernel_page_address(device.span)!=device.queue { return false; }
     let flags:u64=native_kernel_interrupts_disable();
     unsafe {
         sotlas_x86_out8(33,device.master_mask);
         sotlas_x86_out8(161,device.slave_mask);
     }
-    if !block_reset(device.port) {
+    if !block_reset(device.port,device.modern.common) {
         device.failed=true; // DMA storage stays pinned until reset succeeds.
         native_kernel_interrupts_restore(flags);
         return false;
     }
+    block_clear_interrupt(device.port,device.modern.isr);
     unsafe {
-        sotlas_x86_in8(device.port+19);
+        irq_device=0;
         irq_port=0;
+        irq_mmio=0;
         irq_line=0;
     }
-    pci_command(device.pci,device.command);
+    native_pci_command(device.pci,device.command);
+    let registers:NativeVirtioPci=device.modern;
+    let unmapped:bool=native_virtio_pci_unmap(&registers);
     let released:bool=native_kernel_pages_release(device.span);
+    device.pci=0;
     device.port=0;
     native_kernel_interrupts_restore(flags);
-    return released;
+    return released && unmapped;
 }

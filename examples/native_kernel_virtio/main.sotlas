@@ -2,7 +2,9 @@ barecore;
 module examples::native_kernel_virtio;
 import sotlas::runtime::kernel_x86::*;
 import sotlas::runtime::kernel_memory::*;
+import sotlas::runtime::kernel_vm::*;
 import sotlas::runtime::kernel_virtio_block::*;
+import sotlas::runtime::pages::*;
 
 pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     if native_kernel_timer_interrupt(vector,error) || native_virtio_block_interrupt(vector,error) { return 0; }
@@ -18,14 +20,40 @@ fn bytes_equal(bytes:*const u8,wanted:u8)->bool {
     return true;
 }
 
+fn mappings_clear(window:usize,first:usize)->bool {
+    let mut page:usize=first;
+    while page<4 {
+        if native_kernel_vm_physical(window+page*4096)!=0 { return false; }
+        page+=1;
+    }
+    return true;
+}
+
+fn modern_rollback(window:usize,free:usize)->bool {
+    let reserved:NativePageSpan=native_kernel_pages_allocate(1,1,true);
+    let physical:usize=native_kernel_page_address(reserved);
+    if physical==0 || !native_kernel_vm_map(window,physical,NATIVE_VM_WRITE) { return false; }
+    let occupied:usize=native_kernel_pages_free();
+    let collision:NativeVirtioBlock=native_virtio_block_open_at(window);
+    let invalid:NativeVirtioBlock=native_virtio_block_open_at(window+1);
+    if collision.pci!=0 || invalid.pci!=0 || native_kernel_pages_free()!=occupied
+        || native_kernel_vm_physical(window)!=physical || !mappings_clear(window,1) {
+        return false;
+    }
+    return native_kernel_vm_unmap(window)==physical && native_kernel_pages_release(reserved)
+        && native_kernel_pages_free()==free;
+}
+
 pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_kernel_serial_init() || !native_kernel_interrupts_install()
-        || !native_kernel_pages_init(magic,info) || !native_kernel_timer_start(500) {
+        || !native_kernel_pages_init(magic,info) || !native_kernel_vm_init()
+        || !native_kernel_timer_start(500) {
         return native_kernel_qemu_exit(1);
     }
     let free:usize=native_kernel_pages_free();
-    let mut device:NativeVirtioBlock=native_virtio_block_open();
-    if device.port==0 {
+    let window:usize=NATIVE_VM_BASE;
+    let mut device:NativeVirtioBlock=native_virtio_block_open_at(window);
+    if device.pci==0 {
         if native_kernel_pages_free()!=free { return native_kernel_qemu_exit(3); }
         native_kernel_serial_write("SOTLAS: no supported VirtIO block device\n",41);
         return native_kernel_qemu_exit(42);
@@ -34,8 +62,11 @@ pub fn kernel_main(magic:u32,info:u32)->u32 {
     let mut bytes:[u8;512]=0;
     let buffer:*mut u8=unsafe{bytes as *mut u8};
     let duplicate:NativeVirtioBlock=native_virtio_block_open();
-    if device.sectors!=64 || native_kernel_pages_free()!=free-4
-        || duplicate.port!=0
+    let modern:bool=device.modern.common!=0;
+    let mut allocated:usize=4;
+    if modern { allocated+=1; }
+    if device.sectors!=64 || native_kernel_pages_free()!=free-allocated
+        || duplicate.pci!=0
         || native_virtio_block_read(&mut device,64,buffer,512)
         || native_virtio_block_read(&mut device,0,buffer,511)
         || native_virtio_block_read(&mut device,0,null,512)
@@ -62,6 +93,20 @@ pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_virtio_block_close(&mut device) || native_kernel_pages_free()!=free
         || native_virtio_block_close(&mut device) {
         return native_kernel_qemu_exit(8);
+    }
+    if modern {
+        if !mappings_clear(window,0) || !modern_rollback(window,free) {
+            return native_kernel_qemu_exit(9);
+        }
+        let mut reopened:NativeVirtioBlock=native_virtio_block_open_at(window);
+        if reopened.modern.common==0 || !native_virtio_block_read(&mut reopened,4,buffer,512)
+            || !bytes_equal(buffer,165) || !native_virtio_block_close(&mut reopened)
+            || !mappings_clear(window,0) || native_kernel_pages_free()!=free {
+            return native_kernel_qemu_exit(10);
+        }
+        native_kernel_serial_write("SOTLAS: modern VirtIO MMIO and VERSION_1 OK\n",44);
+    } else {
+        native_kernel_serial_write("SOTLAS: legacy VirtIO port I/O OK\n",34);
     }
     native_kernel_serial_write("SOTLAS: VirtIO DMA read, write and IRQ OK\n",42);
     native_kernel_serial_write("SOTLAS: VirtIO queue wrapped and DMA pages reclaimed\n",53);
