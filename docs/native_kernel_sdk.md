@@ -94,9 +94,11 @@ reserved intrinsic names and rejection rules. The
 [foundation contract](native_kernel_foundation.md) defines its runtime limits.
 The SDK includes a [UEFI boot example](native_kernel_uefi.md) with its
 own OVMF gate and a [two-process profile](native_kernel_processes.md)
-with isolated ring-3 execution and PIT preemption. General
-ownership/lifetime parity, SMP, loading and scheduling arbitrary user
-programs, and hardware drivers are separate work.
+with isolated ring-3 execution and PIT preemption. The separate
+[VirtIO storage example](native_kernel_virtio.md) tests legacy and modern
+PCI disks in QEMU, including flush and recovery after an I/O failure.
+General ownership and lifetime parity, SMP, arbitrary user programs and
+drivers for physical hardware remain separate work.
 
 CI attaches images/logs as `sotlas-kernel-sdk-linux`, `sotlas-kernel-sdk-windows`
 and `sotlas-kernel-sdk-macos`. Use artifacts from a fully green run matching the

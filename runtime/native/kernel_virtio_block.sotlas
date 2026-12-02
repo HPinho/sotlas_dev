@@ -8,6 +8,20 @@ import sotlas::runtime::pages::*;
 @extern(C) fn sotlas_x86_in16(port:u16)->i64;
 
 pub const NATIVE_BLOCK_SECTOR_BYTES:usize=512;
+pub const NATIVE_BLOCK_OK:u32=0;
+pub const NATIVE_BLOCK_INVALID:u32=1;
+pub const NATIVE_BLOCK_READ_ONLY:u32=2;
+pub const NATIVE_BLOCK_UNSUPPORTED:u32=3;
+pub const NATIVE_BLOCK_IO_ERROR:u32=4;
+pub const NATIVE_BLOCK_TIMEOUT:u32=5;
+pub const NATIVE_BLOCK_QUEUE_FAILED:u32=6;
+
+const BLOCK_FEATURE_READ_ONLY:u32=32;
+const BLOCK_FEATURE_FLUSH:u32=512;
+const BLOCK_FEATURE_MASK:u32=544;
+const BLOCK_READ:u32=0;
+const BLOCK_WRITE:u32=1;
+const BLOCK_FLUSH:u32=4;
 
 static mut irq_port:u16=0;
 static mut irq_device:u32=0;
@@ -29,24 +43,16 @@ pub struct NativeVirtioBlock {
     pub queue_size:u16;
     pub next:u16;
     pub sectors:u64;
+    pub read_only:bool;
+    pub can_flush:bool;
     pub failed:bool;
 }
 
 fn block_empty()->NativeVirtioBlock {
     return NativeVirtioBlock{span:native_page_invalid(),port:0,pci:0,
         modern:native_virtio_pci_empty(),notify:0,command:0,master_mask:0,
-        slave_mask:0,queue:0,used:0,queue_size:0,next:0,sectors:0,failed:false};
-}
-
-fn find_block_device(modern:bool)->u32 {
-    let mut device:u32=0;
-    while device<256 {
-        let address:u32=0x8000_0000|(device<<8);
-        let id:u32=native_pci_read(address,0);
-        if id==0x1001_1af4 || (modern && id==0x1042_1af4) { return address; }
-        device+=1;
-    }
-    return 0;
+        slave_mask:0,queue:0,used:0,queue_size:0,next:0,sectors:0,
+        read_only:false,can_flush:false,failed:false};
 }
 
 fn block_capacity(port:u16)->u64 {
@@ -82,15 +88,28 @@ pub fn native_virtio_block_open()->NativeVirtioBlock {
 // Reserve four adjacent virtual pages for a modern device's MMIO registers.
 pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
     if unsafe{irq_device}!=0 { return block_empty(); }
-    let device:u32=find_block_device(window!=0);
-    if device==0 { return block_empty(); }
+    let mut slot:u32=0;
+    while slot<256 {
+        let found:NativeVirtioBlock=native_virtio_block_open_pci(window,0x8000_0000|(slot<<8));
+        if found.pci!=0 { return found; }
+        if unsafe{irq_device}!=0 { return block_empty(); }
+        slot+=1;
+    }
+    return block_empty();
+}
+
+// A PCI address packs the slot/function into bits 15:8 with bit 31 set.
+pub fn native_virtio_block_open_pci(window:usize,device:u32)->NativeVirtioBlock {
+    if unsafe{irq_device}!=0 || (device&0xffff_00ff)!=0x8000_0000 { return block_empty(); }
+    let id:u32=native_pci_read(device,0);
+    if id!=0x1001_1af4 && (window==0 || id!=0x1042_1af4) { return block_empty(); }
     let interrupt:u32=native_pci_read(device,60);
     let line:u32=interrupt&255;
     if line<3 || line>15 || ((interrupt>>8)&255)==0 { return block_empty(); }
     let command:u16=native_pci_read(device,4) as u16;
     let mut port:u16=0;
     let mut regs:NativeVirtioPci=native_virtio_pci_empty();
-    if native_pci_read(device,0)==0x1042_1af4 {
+    if id==0x1042_1af4 {
         native_pci_command(device,(command&0xfff8)|1024);
         regs=native_virtio_pci_map(device,window);
         if regs.common==0 {
@@ -110,8 +129,11 @@ pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
     let mut count:u16=0;
     let mut sectors:u64=0;
     let mut notify:usize=0;
+    let mut features:u32=0;
     if regs.common!=0 {
-        if native_virtio_pci_features(regs.common) {
+        let negotiated:i64=native_virtio_pci_features(regs.common,BLOCK_FEATURE_MASK);
+        if negotiated>=0 {
+            features=negotiated as u32;
             count=native_virtio_pci_queue_size(regs.common);
             notify=native_virtio_pci_notify_address(&regs);
             if notify!=0 { sectors=native_virtio_pci_capacity(&regs); }
@@ -121,11 +143,10 @@ pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
             sotlas_x86_out8(port+18,3);
             sotlas_x86_out16(port+14,0);
         }
-        if (unsafe{sotlas_x86_in32(port)}&32)==0 {
-            count=unsafe{sotlas_x86_in16(port+12)} as u16;
-            sectors=block_capacity(port);
-            if block_capacity(port)!=sectors { sectors=0; }
-        }
+        features=(unsafe{sotlas_x86_in32(port)} as u32)&BLOCK_FEATURE_MASK;
+        count=unsafe{sotlas_x86_in16(port+12)} as u16;
+        sectors=block_capacity(port);
+        if block_capacity(port)!=sectors { sectors=0; }
     }
     if count<4 || count>256 || (count&(count-1))!=0 || sectors==0 {
         block_reset(port,regs.common);
@@ -149,7 +170,7 @@ pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
         ready=native_virtio_pci_enable(regs.common,count,queue,used);
     } else {
         unsafe {
-            sotlas_x86_out32(port+4,0);
+            sotlas_x86_out32(port+4,features);
             sotlas_x86_out32(port+8,(queue/4096) as u32);
             sotlas_x86_out8(port+18,7);
             ready=sotlas_x86_in8(port+18)==7;
@@ -185,7 +206,9 @@ pub fn native_virtio_block_open_at(window:usize)->NativeVirtioBlock {
     native_kernel_interrupts_restore(flags);
     return NativeVirtioBlock{span:span,port:port,pci:device,modern:regs,notify:notify,
         command:command,master_mask:master,
-        slave_mask:slave,queue:queue,used:used,queue_size:count,next:0,sectors:sectors,failed:false};
+        slave_mask:slave,queue:queue,used:used,queue_size:count,next:0,sectors:sectors,
+        read_only:(features&BLOCK_FEATURE_READ_ONLY)!=0,can_flush:(features&BLOCK_FEATURE_FLUSH)!=0,
+        failed:false};
 }
 
 pub fn native_virtio_block_interrupt(vector:u32,error:u64)->bool {
@@ -211,32 +234,42 @@ fn block_descriptor(slot:usize,address:usize,length:u32,flags:u16,next:u16)->voi
     }
 }
 
-fn block_request(device:&mut NativeVirtioBlock,sector:u64,source:*const u8,
-    destination:*mut u8,length:usize,write:bool)->bool {
-    if length!=NATIVE_BLOCK_SECTOR_BYTES || sector>=device.sectors || device.failed
-        || device.pci==0 || device.pci!=unsafe{irq_device}
-        || native_kernel_page_address(device.span)!=device.queue
-        || (write && source==null) || (!write && destination==null) { return false; }
+fn block_request(device:&mut NativeVirtioBlock,operation:u32,sector:u64,source:*const u8,
+    destination:*mut u8,length:usize)->u32 {
+    if device.pci==0 || device.pci!=unsafe{irq_device}
+        || native_kernel_page_address(device.span)!=device.queue { return NATIVE_BLOCK_INVALID; }
+    if device.failed || (device.modern.common!=0 && !native_virtio_pci_ready(device.modern.common)) {
+        device.failed=true;
+        return NATIVE_BLOCK_QUEUE_FAILED;
+    }
+    if operation!=BLOCK_FLUSH && (length!=NATIVE_BLOCK_SECTOR_BYTES || sector>=device.sectors
+        || (operation==BLOCK_WRITE && source==null)
+        || (operation==BLOCK_READ && destination==null)) { return NATIVE_BLOCK_INVALID; }
+    if operation==BLOCK_WRITE && device.read_only { return NATIVE_BLOCK_READ_ONLY; }
+    if operation==BLOCK_FLUSH && !device.can_flush { return NATIVE_BLOCK_UNSUPPORTED; }
     let flags:u64=native_kernel_interrupts_disable();
     let request:usize=device.queue+12288;
     let payload:*mut u8=unsafe{(request+16) as *mut u8};
     let status:*mut u8=unsafe{(request+528) as *mut u8};
-    let mut request_type:u32=0;
-    let mut data_flags:u16=3;
-    if write { request_type=1; data_flags=1; }
     unsafe {
-        *(request as *mut u32)=request_type;
+        *(request as *mut u32)=operation;
         *((request+4) as *mut u32)=0;
         *((request+8) as *mut u64)=sector;
         *status=255;
-        if write {
+        if operation==BLOCK_WRITE {
             let mut i:usize=0;
             while i<512 { *(payload+i)=*(source+i);i+=1; }
         }
     }
     block_descriptor(device.queue,request,16,1,1);
-    block_descriptor(device.queue+16,request+16,512,data_flags,2);
-    block_descriptor(device.queue+32,request+528,1,2,0);
+    if operation==BLOCK_FLUSH {
+        block_descriptor(device.queue+16,request+528,1,2,0);
+    } else {
+        let mut data_flags:u16=3;
+        if operation==BLOCK_WRITE { data_flags=1; }
+        block_descriptor(device.queue+16,request+16,512,data_flags,2);
+        block_descriptor(device.queue+32,request+528,1,2,0);
+    }
 
     let slot:usize=(device.next%device.queue_size) as usize;
     let avail:usize=device.queue+(device.queue_size as usize)*16;
@@ -258,35 +291,65 @@ fn block_request(device:&mut NativeVirtioBlock,sector:u64,source:*const u8,
         unsafe { sotlas_x86_wait_irq(); }
     }
     pulse;
-    if unsafe{irq_generation}==epoch || unsafe{*used_idx}!=after {
+    if unsafe{irq_generation}==epoch {
         device.failed=true;
         native_kernel_interrupts_restore(flags);
-        return false;
+        return NATIVE_BLOCK_TIMEOUT;
     }
+    if unsafe{*used_idx}!=after {
+        device.failed=true;
+        native_kernel_interrupts_restore(flags);
+        return NATIVE_BLOCK_QUEUE_FAILED;
+    }
+
     let used_entry:usize=device.used+4+slot*8;
-    let mut expected_length:u32=513;
-    if write { expected_length=1; }
-    let valid:bool=unsafe{*(used_entry as *const u32)}==0
-        && unsafe{*((used_entry+4) as *const u32)}==expected_length && unsafe{*status}==0;
+    let completion:u8=unsafe{*status};
+    let written:u32=unsafe{*((used_entry+4) as *const u32)};
+    let mut maximum:u32=1;
+    if operation==BLOCK_READ { maximum=513; }
+    // The legacy interface does not define a reliable used length.
+    if unsafe{*(used_entry as *const u32)}!=0 || completion>2
+        || (device.modern.common!=0 && (written==0 || written>maximum
+            || (completion==0 && written!=maximum))) {
+        device.failed=true;
+        native_kernel_interrupts_restore(flags);
+        return NATIVE_BLOCK_QUEUE_FAILED;
+    }
     device.next=after;
     unsafe {
-        if valid && !write {
+        if completion==0 && operation==BLOCK_READ {
             let mut i:usize=0;
             while i<512 { *(destination+i)=*(payload+i);i+=1; }
         }
     }
     native_kernel_interrupts_restore(flags);
-    return valid;
+    if completion==1 { return NATIVE_BLOCK_IO_ERROR; }
+    if completion==2 { return NATIVE_BLOCK_UNSUPPORTED; }
+    return NATIVE_BLOCK_OK;
+}
+
+pub fn native_virtio_block_read_status(device:&mut NativeVirtioBlock,sector:u64,
+    destination:*mut u8,length:usize)->u32 {
+    return block_request(device,BLOCK_READ,sector,null,destination,length);
+}
+
+pub fn native_virtio_block_write_status(device:&mut NativeVirtioBlock,sector:u64,
+    source:*const u8,length:usize)->u32 {
+    return block_request(device,BLOCK_WRITE,sector,source,null,length);
 }
 
 pub fn native_virtio_block_read(device:&mut NativeVirtioBlock,sector:u64,
     destination:*mut u8,length:usize)->bool {
-    return block_request(device,sector,null,destination,length,false);
+    return native_virtio_block_read_status(device,sector,destination,length)==NATIVE_BLOCK_OK;
 }
 
 pub fn native_virtio_block_write(device:&mut NativeVirtioBlock,sector:u64,
     source:*const u8,length:usize)->bool {
-    return block_request(device,sector,source,null,length,true);
+    return native_virtio_block_write_status(device,sector,source,length)==NATIVE_BLOCK_OK;
+}
+
+pub fn native_virtio_block_flush(device:&mut NativeVirtioBlock)->u32 {
+    return block_request(device,BLOCK_FLUSH,0,null,null,0);
 }
 
 pub fn native_virtio_block_close(device:&mut NativeVirtioBlock)->bool {

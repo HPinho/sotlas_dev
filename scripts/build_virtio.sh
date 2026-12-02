@@ -36,21 +36,34 @@ if [[ $# -eq 3 ]]; then
     head -c 512 /dev/zero | LC_ALL=C tr '\000' '\074' |
         dd of="$output/disk.raw" bs=512 count=1 conv=notrunc status=none
     head -c 512 /dev/zero | LC_ALL=C tr '\000' '\245' > "$output/expected-sector.bin"
+    cat > "$output/disk-errors.conf" <<'EOF'
+[inject-error]
+event = "read_aio"
+sector = "2"
+errno = "5"
+once = "on"
+
+[inject-error]
+event = "flush_to_disk"
+errno = "5"
+once = "on"
+EOF
     verify_disk() {
         local name="$1" transport="$2" marker="$3"
         dd if=/dev/zero of="$output/disk.raw" bs=512 seek=4 count=1 conv=notrunc status=none
         boot "$name-readonly.log" -drive if=none,id=storage,file=disk.raw,format=raw,readonly=on \
             -device "virtio-blk-pci,drive=storage,$transport"
-        grep -Fxq 'SOTLAS: no supported VirtIO block device' "$output/$name-readonly.log"
-        boot "$name.log" -drive if=none,id=storage,file=disk.raw,format=raw,cache=writethrough \
+        grep -Fxq 'SOTLAS: read-only disk read OK; write rejected' "$output/$name-readonly.log"
+        boot "$name.log" -drive if=none,id=storage,file=blkdebug:disk-errors.conf:disk.raw,format=raw,cache=writeback,rerror=report,werror=report \
             -device "virtio-blk-pci,drive=storage,$transport"
         grep -Fxq "$marker" "$output/$name.log"
         grep -Fxq 'SOTLAS: VirtIO DMA read, write and IRQ OK' "$output/$name.log"
         grep -Fxq 'SOTLAS: VirtIO queue wrapped and DMA pages reclaimed' "$output/$name.log"
+        grep -Fxq 'SOTLAS: VirtIO flush, I/O error and IRQ timeout recovery OK' "$output/$name.log"
         dd if="$output/disk.raw" of="$output/written-sector.bin" bs=512 skip=4 count=1 status=none
         cmp "$output/expected-sector.bin" "$output/written-sector.bin"
     }
     verify_disk legacy disable-modern=on 'SOTLAS: legacy VirtIO port I/O OK'
     verify_disk modern disable-legacy=on 'SOTLAS: modern VirtIO MMIO and VERSION_1 OK'
-    echo 'VirtIO boot verified: PCI discovery, DMA, INTx, read/write persistence and reset.'
+    echo 'VirtIO boot verified: PCI discovery, DMA, INTx, read-only access, flush, I/O errors and reset.'
 fi

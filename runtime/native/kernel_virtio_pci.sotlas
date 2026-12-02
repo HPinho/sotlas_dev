@@ -150,21 +150,23 @@ pub fn native_virtio_pci_reset(common:usize)->bool {
     return false;
 }
 
-pub fn native_virtio_pci_features(common:usize)->bool {
+// A negative result means VERSION_1 or the selected features were rejected.
+pub fn native_virtio_pci_features(common:usize,feature_mask:u32)->i64 {
     unsafe {
         let status:*mut u8=(common+20) as *mut u8;
         *status=1;
         *status=3;
         *(common as *mut u32)=0;
-        if (*((common+4) as *const u32)&32)!=0 { return false; }
+        let selected:u32=*((common+4) as *const u32)&feature_mask;
         *(common as *mut u32)=1;
-        if (*((common+4) as *const u32)&1)==0 { return false; }
+        if (*((common+4) as *const u32)&1)==0 { return -1; }
         *((common+8) as *mut u32)=0;
-        *((common+12) as *mut u32)=0;
+        *((common+12) as *mut u32)=selected;
         *((common+8) as *mut u32)=1;
         *((common+12) as *mut u32)=1;
         *status=11;
-        return (*status&0xcf)==11;
+        if (*status&0xcf)!=11 { return -1; }
+        return selected as i64;
     }
 }
 
@@ -218,6 +220,10 @@ pub fn native_virtio_pci_enable(common:usize,count:u16,queue:usize,used:usize)->
         write_dma_address(common+48,used);
         *((common+28) as *mut u16)=1;
         *((common+20) as *mut u8)=15;
-        return (*((common+20) as *const u8)&0xcf)==15;
     }
+    return native_virtio_pci_ready(common);
+}
+
+pub fn native_virtio_pci_ready(common:usize)->bool {
+    return (unsafe{*((common+20) as *const u8)}&0xcf)==15;
 }
