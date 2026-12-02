@@ -4,19 +4,20 @@ import sotlas::runtime::kernel_user::*;
 import sotlas::runtime::kernel_memory::*;
 import sotlas::runtime::kernel_x86::*;
 
-static mut tasks:[u64;12]=0;
+static mut tasks:[u64;14]=0;
 static mut contexts:[u64;168]=0;
 static mut timer_ticks:[u32;2]=0;
 static mut reports:[u32;2]=0;
 static mut active_task:usize=2;
 static mut page_budget:usize=0;
 static mut faulted:bool=false;
+static mut loaded_apps:bool=false;
 
 @extern(C) fn sotlas_x86_read_cr2()->i64;
 
 fn process_at(index:usize)->*mut NativeUserProcess {
     let words:*mut u64=unsafe{tasks as *mut u64};
-    let address:usize=unsafe{(words+index*6) as usize};
+    let address:usize=unsafe{(words+index*7) as usize};
     return unsafe{address as *mut NativeUserProcess};
 }
 
@@ -65,6 +66,9 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
                 || native_kernel_pages_free()!=unsafe{page_budget} { return native_kernel_qemu_exit(5); }
             native_kernel_serial_write("SOTLAS: ring3 calls and timer switching OK\n",43);
             native_kernel_serial_write("SOTLAS: kernel page fault isolated and both tasks reclaimed\n",60);
+            if unsafe{loaded_apps} {
+                native_kernel_serial_write("SOTLAS: independently linked user programs OK\n",46);
+            }
             return native_kernel_qemu_exit(42);
         }
     }
@@ -78,7 +82,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
         native_user_context_save(context_at(active),frame);
         return choose(1-active,frame);
     }
-    if vector==14 && active==0 && !unsafe{faulted} && error==5 && value==17
+    if vector==14 && active==0 && !unsafe{faulted} && error==5 && (value==17 || unsafe{loaded_apps})
         && unsafe{sotlas_x86_read_cr2()}==1048576 {
         unsafe{faulted=true;*mailbox(1,4)=1;}
         return choose(1,frame);
@@ -88,20 +92,36 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
 
 pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_kernel_serial_init() || !native_kernel_interrupts_install()
-        || !native_kernel_pages_init(magic,info) || span_of::<NativeUserProcess>()!=48
+        || !native_kernel_pages_init(magic,info) || span_of::<NativeUserProcess>()!=56
         || !native_user_install() { return native_kernel_qemu_exit(1); }
     unsafe{page_budget=native_kernel_pages_free();}
     // Small x86-64 test workloads: write the mailbox, report via INT 0x80,
     // wait for the scheduler, and check that GPR, stack and XMM state survived.
     let first:*const u8="\xbf\x11\x00\x00\x00\x66\x0f\x6e\xc7\x48\xba\x00\x10\x00\x40\x00\x00\x00\x00\x89\x3a\x57\x31\xc0\xcd\x80\x83\x7a\x04\x01\x75\xfa\x5b\x66\x0f\x7e\xc7\x39\xdf\x75\x02\xeb\x02\x0f\x0b\xa1\x00\x00\x10\x00\x00\x00\x00\x00\x0f\x0b";
     let second:*const u8="\xbf\x2a\x00\x00\x00\x66\x0f\x6e\xc7\x48\xba\x00\x10\x00\x40\x00\x00\x00\x00\x89\x3a\x57\x31\xc0\xcd\x80\x83\x7a\x04\x01\x75\xfa\x5b\x66\x0f\x7e\xc7\x39\xdf\x75\x02\xeb\x02\x0f\x0b\xb8\x01\x00\x00\x00\xcd\x80\x0f\x0b";
-    let one:NativeUserProcess=native_user_create(first,56);
-    let two:NativeUserProcess=native_user_create(second,54);
+    let image_one:NativeBootModule=native_kernel_boot_module(0);
+    let image_two:NativeBootModule=native_kernel_boot_module(1);
+    let mut one:NativeUserProcess=native_user_load_image(null,0);
+    let mut two:NativeUserProcess=one;
+    if image_one.valid || image_two.valid {
+        let malformed:NativeBootModule=native_kernel_boot_module(2);
+        if !image_one.valid || !image_two.valid || !malformed.valid { return native_kernel_qemu_exit(10); }
+        let rejected:NativeUserProcess=native_user_load_image(malformed.data,malformed.length);
+        if rejected.root!=0 || native_kernel_pages_free()!=unsafe{page_budget} {
+            return native_kernel_qemu_exit(11);
+        }
+        one=native_user_load_image(image_one.data,image_one.length);
+        two=native_user_load_image(image_two.data,image_two.length);
+        unsafe{loaded_apps=true;}
+    } else {
+        one=native_user_create(first,56);
+        two=native_user_create(second,54);
+    }
     if one.root==0 || two.root==0 || one.root==two.root || one.data==two.data
         || !native_kernel_timer_start(500) { return native_kernel_qemu_exit(7); }
     unsafe{*process_at(0)=one;*process_at(1)=two;}
-    native_user_context_init(context_at(0));
-    native_user_context_init(context_at(1));
+    native_user_context_init(context_at(0),one);
+    native_user_context_init(context_at(1),two);
     unsafe{sotlas_x86_int3();}
     return native_kernel_qemu_exit(8);
 }

@@ -82,6 +82,23 @@ let c:i64=sotlas_x86_out32(244,42);let d:i64=sotlas_x86_halt();}return magic+inf
         for opcode in (b'\xee\x31\xc0',b'\x31\xc0\xec',b'\xef\x31\xc0',b'\xf4\x31\xc0'):
             self.assertIn(opcode,text)
 
+    def test_user_call_emits_the_ring3_trap_and_rejects_the_host_abi(self):
+        declaration = '@extern(C) fn sotlas_x86_user_call(number:u32,value:u32)->i64;'
+        unsafe_call = 'pub fn main_entry()->u32{unsafe{sotlas_x86_user_call(0,42);}return 42;}'
+        obj = self.compile('user_call', declaration + unsafe_call)
+        data = obj.read_bytes()
+        self.assertEqual(struct.unpack_from('<I',data,48)[0], 4)
+        self.assertIn(b'\x89\xc7\x89\xd0\xcd\x80', data)
+        self.compile('user_call_safe', declaration + unsafe_call.replace(
+            'unsafe{sotlas_x86_user_call(0,42);}', 'sotlas_x86_user_call(0,42);'), False)
+        self.compile('user_call_wide', declaration.replace('number:u32', 'number:u64') + unsafe_call, False)
+        for mode in ('--link-exe', '--link-pe', '--link-macho'):
+            output = obj.with_suffix('.' + mode[2:])
+            result = subprocess.run([str(self.producer), mode, str(obj), str(output), 'main_entry'],
+                                    capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(output.exists())
+
     def test_privileged_calls_require_unsafe(self):
         for i,call in enumerate(('sotlas_x86_out8(1016,42)','sotlas_x86_in8(1021)',
                                  'sotlas_x86_out32(244,42)','sotlas_x86_halt()')):

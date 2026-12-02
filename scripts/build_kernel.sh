@@ -106,25 +106,42 @@ native "$compiler" --check-build "$output/src" "$output/src/main.sotlas"
 native "$compiler" --build-obj "$output/kernel.o" "$output/src" "$output/src/main.sotlas"
 native "$compiler" --link-kernel "$output/kernel.o" "$output/kernel.elf" kernel_main
 echo "Kernel image: $output/kernel.elf"
+if [[ $processes == true ]]; then
+    for app in faulting survivor; do
+        cp "$repository/examples/$example/$app.sotlas" "$output/src/$app.sotlas"
+        native "$compiler" --build-obj "$output/$app.o" "$output/src" "$output/src/$app.sotlas"
+        native "$compiler" --link-user "$output/$app.o" "$output/$app.elf"
+    done
+    cp "$output/faulting.elf" "$output/rejected.elf"
+    status=0
+    native "$compiler" --link-user "$output/kernel.o" "$output/rejected.elf" > "$output/user-link-rejection.log" 2>&1 || status=$?
+    [[ $status -eq 9 ]] || { echo "Expected user linker rejection, got $status." >&2; exit 1; }
+    cmp "$output/faulting.elf" "$output/rejected.elf"
+    head -c 120 "$output/faulting.elf" > "$output/truncated.elf"
+fi
 if [[ -n "$qemu" ]]; then
     module_args=()
     # QEMU parses Multiboot -initrd values as module command lines, including
     # whitespace/comma separators. Shell quoting does not protect filenames
     # inside that parser. Use a fixed relative basename from the build directory.
     if [[ $memory == true || $foundation == true ]]; then module_args=(-initrd boot-module.bin); fi
-    set +e
     # Do not use -no-shutdown: QEMU 10.2 implements debug-exit as shutdown.
-    (cd "$output" && "$timeout_tool" 15s "$qemu" -machine pc -accel tcg -cpu qemu64 -m 64M \
-        -kernel "$output/kernel.elf" "${module_args[@]}" -display none -serial stdio -monitor none \
-        -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-        > "$output/serial.log" 2>&1)
-    status=$?
-    set -e
-    cat "$output/serial.log"
-    [[ $status -eq 85 ]] || { echo "Kernel boot failed: QEMU exit $status, expected 85." >&2; exit 1; }
+    boot_kernel() {
+        local log="$1" status=0
+        shift
+        (cd "$output" && "$timeout_tool" 15s "$qemu" -machine pc -accel tcg -cpu qemu64 -m 64M \
+            -kernel "$output/kernel.elf" "$@" -display none -serial stdio -monitor none \
+            -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            > "$log" 2>&1) || status=$?
+        cat "$output/$log"
+        [[ $status -eq 85 ]] || { echo "Kernel boot failed: QEMU exit $status, expected 85." >&2; exit 1; }
+    }
+    boot_kernel serial.log "${module_args[@]}"
     if [[ $processes == true ]]; then
         grep -Fxq 'SOTLAS: ring3 calls and timer switching OK' "$output/serial.log"
         grep -Fxq 'SOTLAS: kernel page fault isolated and both tasks reclaimed' "$output/serial.log"
+        boot_kernel user-programs.log -initrd faulting.elf,survivor.elf,truncated.elf
+        grep -Fxq 'SOTLAS: independently linked user programs OK' "$output/user-programs.log"
         echo 'Kernel processes verified: separate user roots, preemption, INT 0x80, fault isolation and page reclamation.'
     elif [[ $foundation == true ]]; then
         grep -Fxq 'SOTLAS: foundation initramfs and VM OK' "$output/serial.log"

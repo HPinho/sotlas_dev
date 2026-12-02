@@ -22,7 +22,9 @@ Use the path to a current native compiler. The SDK includes the original
 sources and this build script. The build emits `kernel.elf` using the
 native linker. Omit `--run` to produce the image without an emulator.
 
-The boot gate checks that both tasks enter ring 3 and invoke
+The boot gate runs twice, first with instruction probes and then with two
+independently compiled and linked Sotlas programs delivered as Multiboot
+modules. In both runs, tasks enter ring 3 and invoke
 `INT 0x80`. The example uses RAX for a call number, RDI for an
 argument and RAX for the return value. It implements a mailbox report
 and task exit. The timer must preempt both tasks before a test workload
@@ -32,6 +34,29 @@ mailbox data at the same virtual address and preserved stack, GPR and
 XMM values are checked in the guest. The kernel switches back to its
 original root before returning both task allocations to the page pool.
 
+## Build an independent user program
+
+Compile an object with a `pub fn user_main()->u32` entry, then link it:
+
+```sh
+sotlas-native --build-obj program.o source-root source-root/program.sotlas
+sotlas-native --link-user program.o program.elf
+```
+
+The linker emits a single read/execute ELF64 segment at virtual address
+`0x40000000`. The whole ELF fits before the last 16 bytes of one page.
+It checks the entry signature and rejects hosted syscalls and writable
+static sections. The runtime validates the incoming ELF header, segment
+count, exact permissions, file and memory sizes, and entry bounds before
+allocating. The boot gate includes a truncated image and verifies that
+rejecting it leaves the page allocator unchanged.
+
+Native applications can declare the typed `sotlas_x86_user_call(u32,u32)->i64`
+intrinsic and invoke it inside `unsafe`. The object carries the bare-object
+flag and hosted linkers reject it. The kernel provides an RX exit
+trampoline and a SysV-aligned initial stack. Returning a value from
+`user_main` invokes the example's exit service with that value.
+
 ## Runtime contract
 
 `native_user_install` requires the native Multiboot interrupt profile,
@@ -39,7 +64,9 @@ an initialized physical page allocator and interrupts disabled. It
 installs the TSS once and reserves its eight-page stack until shutdown.
 `native_user_create` copies at most one page of caller-supplied
 position-independent machine code. The process spans seven contiguous
-physical pages, including page tables. Treat the descriptor as a unique
+physical pages, including page tables. `native_user_load_image` uses the
+same allocation path and sets the initial entry from the validated ELF.
+Treat the descriptor as a unique
 allocator claim. Switching requires a live descriptor with interrupts
 disabled on the supervisor stack. Release requires a different active root.
 
@@ -49,8 +76,7 @@ between the current interrupt stack and 84 words of kernel-owned
 storage. The vector and error code remain on the current interrupt
 stack. The example owns the scheduling policy and the trap dispatch.
 
-This is a single-CPU profile with two embedded machine-code workloads.
-The example expresses those workloads as byte sequences in Sotlas.
-Independent Sotlas userspace executables, a general syscall ABI,
-a process loader, SMP, and integration with the UEFI kernel entry
-remain separate milestones.
+This single-CPU profile uses two fixed scheduling slots and a bounded ELF
+loader. A general syscall ABI, multipage images with writable segments,
+loading from a mounted filesystem, SMP and integration with the UEFI
+kernel entry remain separate milestones.

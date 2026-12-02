@@ -4268,8 +4268,8 @@ impl ScalarLowering {
                 actual_type = TargetTypeTag::U32;
             }
             let result: u32 = self.append_value(actual_type, 0, 0);
-            // These reserved operations execute at ring 0. They require an
-            // explicit unsafe call and exact bodyless scalar declarations.
+            // Reserved operations for the Sotlas kernel and its user ABI.
+            // Both require an unsafe call and exact bodyless declarations.
             let bare_sema: Sema = Sema::new();
             let mut bare_operation: u64 = 0;
             if bare_sema.source_slice_equals(self.source,self.source_len,callee_symbol.offset,callee_symbol.length,"sotlas_x86_out8",15) { bare_operation=32; }
@@ -4288,6 +4288,7 @@ impl ScalarLowering {
             if bare_sema.source_slice_equals(self.source,self.source_len,callee_symbol.offset,callee_symbol.length,"sotlas_x86_invlpg",17) { bare_operation=45; }
             if bare_sema.source_slice_equals(self.source,self.source_len,callee_symbol.offset,callee_symbol.length,"sotlas_x86_enable_page_protection",33) { bare_operation=46; }
             if bare_sema.source_slice_equals(self.source,self.source_len,callee_symbol.offset,callee_symbol.length,"sotlas_x86_user_tables",22) { bare_operation=47; }
+            if bare_sema.source_slice_equals(self.source,self.source_len,callee_symbol.offset,callee_symbol.length,"sotlas_x86_user_call",20) { bare_operation=48; }
             if bare_operation!=0 {
                 if callee_decl==0 || actual_type!=TargetTypeTag::I64 || result==0
                     || argument_count!=target_bare_operand_count(bare_operation)

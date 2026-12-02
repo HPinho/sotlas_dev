@@ -28,11 +28,12 @@ pub struct NativeUserProcess {
     pub span:NativePageSpan;
     pub root:usize;
     pub data:usize;
+    pub entry:usize;
 }
 
 fn user_empty_process()->NativeUserProcess {
     let empty:NativePageSpan=native_page_invalid();
-    return NativeUserProcess{span:empty,root:0,data:0};
+    return NativeUserProcess{span:empty,root:0,data:0,entry:0};
 }
 
 // Install a long-mode TSS with a private ring-0 interrupt stack. The caller
@@ -104,7 +105,46 @@ pub fn native_user_create(code:*const u8,length:usize)->NativeUserProcess {
         // PTE 2 is an unmapped guard below the stack.
         *(levels+1539)=((physical+24576) as u64)|7|PAGE_NX;
     }
-    return NativeUserProcess{span:span,root:physical,data:physical+20480};
+    return NativeUserProcess{span:span,root:physical,data:physical+20480,entry:USER_CODE};
+}
+
+fn user_image_word(address:usize,offset:usize)->u64 {
+    return unsafe{*((address+offset) as *const u64)};
+}
+
+// The caller supplies a readable boot module. Validate the complete load
+// plan before claiming any pages. The single ELF segment must fit before
+// the kernel-supplied exit trampoline at the end of the RX page.
+pub fn native_user_load_image(image:*const u8,length:usize)->NativeUserProcess {
+    let address:usize=unsafe{image as usize};
+    if image==null || length<120 || length>4080
+        || address>18446744073709551615-length { return user_empty_process(); }
+    let sizes:u64=user_image_word(address,48);
+    let base:u64=USER_CODE as u64;
+    let entry:u64=user_image_word(address,24);
+    if user_image_word(address,0)!=0x0001_0102_464c_457f
+        || user_image_word(address,16)!=0x0000_0001_003e_0002
+        || user_image_word(address,32)!=64 || ((sizes>>32)&0xffff)!=64
+        || sizes>>48!=56 || (user_image_word(address,56)&0xffff)!=1
+        || user_image_word(address,64)!=0x0000_0005_0000_0001
+        || user_image_word(address,72)!=0 || user_image_word(address,80)!=base
+        || user_image_word(address,88)!=base || user_image_word(address,96)!=length as u64
+        || user_image_word(address,104)!=length as u64 || user_image_word(address,112)!=4096
+        || entry<base+120 || entry>=base+length as u64 { return user_empty_process(); }
+    let mut process:NativeUserProcess=native_user_create(image,length);
+    if process.root==0 { return process; }
+    // MOV EDI,EAX; MOV EAX,1; INT 0x80; UD2 if the exit call returns.
+    let trampoline:*const u8="\x89\xc7\xb8\x01\x00\x00\x00\xcd\x80\x0f\x0b";
+    let code_end:usize=process.root+20464;
+    let code:*mut u8=unsafe{code_end as *mut u8};
+    let stack_slot:usize=process.root+28664;
+    let mut cursor:usize=0;
+    unsafe {
+        while cursor<11 { *(code+cursor)=*(trampoline+cursor);cursor+=1; }
+        *(stack_slot as *mut u64)=(USER_CODE+4080) as u64;
+    }
+    process.entry=entry as usize;
+    return process;
 }
 
 // Kernel code, physical memory and the TSS stack are mapped supervisor-only
@@ -132,14 +172,15 @@ pub fn native_user_release(process:NativeUserProcess)->bool {
 // Context layout mirrors the native IRQ bridge: 15 GPRs, the five-word
 // IRETQ frame, and 512 bytes of x87/SSE state. Vector and error stay on the
 // current interrupt stack and are consumed by that bridge.
-pub fn native_user_context_init(context:*mut u64)->void {
+pub fn native_user_context_init(context:*mut u64,process:NativeUserProcess)->void {
     let mut index:usize=0;
     unsafe {
         while index<84 { *(context+index)=0;index+=1; }
-        *(context+15)=USER_CODE as u64;
+        *(context+15)=process.entry as u64;
         *(context+16)=USER_CS;
         *(context+17)=514;
         *(context+18)=USER_STACK_TOP as u64;
+        if process.entry!=USER_CODE { *(context+18)=(USER_STACK_TOP-8) as u64; }
         *(context+19)=USER_SS;
         *(context+20)=895; // x87 FCW
         *(context+23)=8064; // MXCSR

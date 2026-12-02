@@ -3258,7 +3258,7 @@ pub fn emit_elf64_module_object(
                         return false;
                     }
                 } else if instruction.opcode == TargetOpcode::SystemOp {
-                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=47 {
+                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=48 {
                         platform_flags=platform_flags | 4;
                         let operation:u64=instruction.immediate_bits;
                         let expected:u32=target_bare_operand_count(operation);
@@ -3285,6 +3285,11 @@ pub fn emit_elf64_module_object(
                                 if operation==44 { opcode=836248079; }
                                 if !append_object_u32(output,capacity,&mut code,opcode)
                                     || !append_object_byte(output,capacity,&mut code,192) { return false; }
+                            } else if operation==48 {
+                                // EDI=value, EAX=number, then INT 0x80.
+                                if !append_object_u32(output,capacity,&mut code,3498690441)
+                                    || !append_object_byte(output,capacity,&mut code,205)
+                                    || !append_object_byte(output,capacity,&mut code,128) { return false; }
                             } else if operation==47 {
                                 // LGDT [RAX]; MOV AX,0x28; LTR AX; XOR EAX,EAX.
                                 if !append_object_u32(output,capacity,&mut code,1712324879)
@@ -5489,6 +5494,35 @@ pub fn link_pe64_objects(
         id = id + 1;
     }
     unsafe { *output_length = start_raw + 4096; }
+    return true;
+}
+
+// A userspace image has one RX segment, no dynamic loader and no writable
+// static storage. The kernel supplies writable data and a stack separately.
+pub fn link_elf64_user_image(object:*const u8,length:usize,output:*mut u8,
+    capacity:usize,written:*mut usize)->bool {
+    if written==null { return false; }
+    unsafe{*written=0;}
+    if !validate_elf64_object(object,length) || output==null
+        || !elf_library_entry_abi(object,length,"user_main",9) { return false; }
+    let flags:u32=get_u32(object,length,48);
+    if flags!=0 && flags!=4 { return false; }
+    let headers:usize=get_u64(object,length,40) as usize;
+    let sections:usize=get_u16(object,length,60) as usize;
+    let mut index:usize=1;
+    while index<sections {
+        let section:usize=headers+index*64;
+        if (get_u64(object,length,section+8)&3)==3 && get_u64(object,length,section+32)!=0 { return false; }
+        index+=1;
+    }
+    let mut offset:usize=0;
+    let mut object_length:usize=length;
+    let mut image_length:usize=0;
+    if !link_elf64_executable(object,unsafe{(&offset) as *const usize},unsafe{(&object_length) as *const usize},
+        1,"user_main",9,null,0,1073741824,true,output,capacity,unsafe{(&mut image_length) as *mut usize}) { return false; }
+    if image_length>4080 || get_u64(output,image_length,104)!=image_length as u64
+        || !put_u32(output,capacity,68,5) { return false; }
+    unsafe{*written=image_length;}
     return true;
 }
 

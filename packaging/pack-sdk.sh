@@ -30,6 +30,7 @@ for profile in boot interrupts memory heap collections vm foundation processes; 
     mkdir -p "$bundle/examples/native_kernel_$profile"
     cp "$repository/examples/native_kernel_$profile/"{main.sotlas,README.md} "$bundle/examples/native_kernel_$profile/"
 done
+cp "$repository/examples/native_kernel_processes/"{faulting.sotlas,survivor.sotlas} "$bundle/examples/native_kernel_processes/"
 mkdir -p "$bundle/examples/native_uefi_boot"
 cp "$repository/examples/native_uefi_boot/"{loader.sotlas,kernel.sotlas,README.md} "$bundle/examples/native_uefi_boot/"
 mkdir -p "$bundle/tests/native/kernel_sdk"

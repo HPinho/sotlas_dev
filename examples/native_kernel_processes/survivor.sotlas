@@ -1,0 +1,16 @@
+module examples::surviving_user;
+@extern(C) fn sotlas_x86_user_call(number:u32,value:u32)->i64;
+
+fn result(initial:u32)->u32 {
+    let values:[u32;3]=[2,5,11];
+    return initial+values[0]+values[1]+values[2];
+}
+
+pub fn user_main()->u32 {
+    let box:*mut u32=unsafe{1073745920 as *mut u32};
+    let answer:u32=result(24);
+    unsafe{*box=answer;}
+    if unsafe{sotlas_x86_user_call(0,answer)}!=0 { return 91; }
+    unsafe{while *(box+1)==0 { }}
+    return answer;
+}

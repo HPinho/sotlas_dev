@@ -1319,6 +1319,20 @@ fn driver_write_atomic_artifact(path:*const u8, bytes:*const u8, length:usize) -
     return 0;
 }
 
+fn driver_user_operation(argc:u64,argv:*const *const u8)->u32 {
+    if argc!=4 { return fail(1); }
+    let input:*const u8=unsafe{*(argv+2)};
+    let output:*const u8=unsafe{*(argv+3)};
+    if input==null || output==null { return fail(1); }
+    let object:*mut u8=unsafe{driver_object_bytes as *mut u8};
+    let length:i64=driver_read_artifact(input,object,8388608);
+    if length==-2 { return fail(2); } if length<0 { return fail(3); }
+    let image:*mut u8=unsafe{driver_image_bytes as *mut u8};
+    let mut size:usize=0;
+    if !link_elf64_user_image(object,length as usize,image,4096,unsafe{(&mut size) as *mut usize}) { return fail(9); }
+    return driver_write_artifact(output,image,size,false);
+}
+
 fn driver_uefi_operation(argc:u64,argv:*const *const u8)->u32 {
     if argc!=5 { return fail(1); }
     let loader:*const u8=unsafe{*(argv+2)};
@@ -2404,6 +2418,7 @@ fn driver_extended_dispatch(argc: u64, argv: *const *const u8, option: *const u8
     }
     if option_equals(option,"--link-kernel",13) { return driver_kernel_operation(argc,argv); }
     if option_equals(option,"--link-uefi",11) { return driver_uefi_operation(argc,argv); }
+    if option_equals(option,"--link-user",11) { return driver_user_operation(argc,argv); }
     if option_equals(option,"--link-object",13) { return driver_object_operation(argc,argv,true,false); }
     if option_equals(option,"--compare-three",15) {
         if argc != 5 { return fail(1); }
