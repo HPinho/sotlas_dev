@@ -37,6 +37,7 @@ impl NativeMatchCoverage {
 pub struct ScalarLowering {
     pub nodes: *const AstNode;
     pub node_count: usize;
+    pub module_index: usize;
     pub source: *const u8;
     pub source_len: usize;
     pub values: *mut TargetValue;
@@ -1139,6 +1140,7 @@ impl ScalarLowering {
         return ScalarLowering {
             nodes: nodes,
             node_count: node_count,
+            module_index: 0,
             source: source,
             source_len: source_len,
             values: values,
@@ -2202,23 +2204,26 @@ impl ScalarLowering {
         name_offset: usize,
         name_length: usize
     ) -> usize {
-        if self.nodes == null || self.source == null || name_length == 0 {
+        if self.nodes == null || self.source == null || name_length == 0
+            || self.module_index == 0 || self.module_index >= self.node_count {
             return 0;
         }
-        let mut node_index: usize = 1;
-        while node_index < self.node_count {
-            let node: AstNode = unsafe { *(self.nodes + node_index) };
-            if (node.kind == AstKind::FnDecl || node.kind == AstKind::TrapfnDecl)
-                && node.parent != 0 && node.parent < self.node_count
-                && self.source_name_equals(
-                    node.str_offset, node.str_len, name_offset, name_length
-                ) {
-                let parent: AstNode = unsafe { *(self.nodes + node.parent) };
-                if parent.kind == AstKind::Module {
-                    return node_index;
+        // The parser puts top-level declarations in source order under the
+        // module node. Skipping bodies keeps repeated call lookup proportional
+        // to declarations rather than to the size of the entire AST.
+        let mut declaration: usize = unsafe { (*(self.nodes + self.module_index)).first_child };
+        let mut traversed: usize = 0;
+        while declaration != 0 && declaration < self.node_count && traversed < self.node_count {
+            let node: *const AstNode = unsafe { self.nodes + declaration };
+            unsafe {
+                if (node.kind == AstKind::FnDecl || node.kind == AstKind::TrapfnDecl)
+                    && node.parent == self.module_index && node.str_len == name_length
+                    && self.source_name_equals(node.str_offset,node.str_len,name_offset,name_length) {
+                    return declaration;
                 }
+                declaration = node.next_sibling;
             }
-            node_index = node_index + 1;
+            traversed += 1;
         }
         return 0;
     }
@@ -10966,6 +10971,7 @@ pub fn lower_scalar_module(
     if module_node.kind != AstKind::Module {
         return lowering.reject(module_index);
     }
+    lowering.module_index = module_index;
 
     if !lowering.register_aggregate_layouts(module_index) { return false; }
     // Type queries must be valid even in dead or uncalled code. Checking them

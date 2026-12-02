@@ -729,6 +729,8 @@ pub fn target_module_validate_cfg(
     }
 
     if !target_module_values_valid(&target_section, values) { return false; }
+    let unique_definitions: bool = target_unique_definitions(
+        target_module,functions,parameters,blocks,instructions);
 
     let mut function_index: u32 = 0;
     while function_index < target_section.function_count {
@@ -874,51 +876,53 @@ pub fn target_module_validate_cfg(
                         ) {
                         return false;
                     }
-                    let mut prior_function: u32 = 0;
-                    while prior_function <= function_index {
-                        let prior_fn: TargetFunction = unsafe { *(functions + prior_function) };
-                        let mut prior_block_end: u32 = prior_fn.block_count;
-                        if prior_function == function_index {
-                            prior_block_end = block_offset;
-                        }
-                        let mut prior_block_offset: u32 = 0;
-                        while prior_block_offset < prior_block_end {
-                            let prior_block: TargetBlock = unsafe {
-                                *(blocks + prior_fn.first_block + prior_block_offset)
-                            };
-                            let mut prior_instruction_end: u32 = prior_block.instruction_count;
-                            if prior_function == function_index
-                                && prior_block_offset == block_offset {
-                                prior_instruction_end = instruction_offset;
+                    if !unique_definitions {
+                        let mut prior_function: u32 = 0;
+                        while prior_function <= function_index {
+                            let prior_fn: TargetFunction = unsafe { *(functions + prior_function) };
+                            let mut prior_block_end: u32 = prior_fn.block_count;
+                            if prior_function == function_index {
+                                prior_block_end = block_offset;
                             }
-                            let mut prior_instruction_offset: u32 = 0;
-                            while prior_instruction_offset < prior_instruction_end {
-                                let prior_instruction: TargetInstruction = unsafe {
-                                    *(instructions + prior_block.first_instruction
-                                        + prior_instruction_offset)
+                            let mut prior_block_offset: u32 = 0;
+                            while prior_block_offset < prior_block_end {
+                                let prior_block: TargetBlock = unsafe {
+                                    *(blocks + prior_fn.first_block + prior_block_offset)
                                 };
-                                if prior_instruction.result_value == instruction.result_value {
+                                let mut prior_instruction_end: u32 = prior_block.instruction_count;
+                                if prior_function == function_index
+                                    && prior_block_offset == block_offset {
+                                    prior_instruction_end = instruction_offset;
+                                }
+                                let mut prior_instruction_offset: u32 = 0;
+                                while prior_instruction_offset < prior_instruction_end {
+                                    let prior_instruction: TargetInstruction = unsafe {
+                                        *(instructions + prior_block.first_instruction
+                                            + prior_instruction_offset)
+                                    };
+                                    if prior_instruction.result_value == instruction.result_value {
+                                        return false;
+                                    }
+                                    prior_instruction_offset = prior_instruction_offset + 1;
+                                }
+                                prior_block_offset = prior_block_offset + 1;
+                            }
+                            prior_function = prior_function + 1;
+                        }
+                        let mut parameter_fn: u32 = 0;
+                        while parameter_fn <= function_index {
+                            let prior_fn: TargetFunction = unsafe { *(functions + parameter_fn) };
+                            let mut prior_parameter: u32 = 0;
+                            while prior_parameter < prior_fn.parameter_count {
+                                if unsafe {
+                                    (*(parameters + prior_fn.first_parameter + prior_parameter)).value_id
+                                } == instruction.result_value {
                                     return false;
                                 }
-                                prior_instruction_offset = prior_instruction_offset + 1;
+                                prior_parameter = prior_parameter + 1;
                             }
-                            prior_block_offset = prior_block_offset + 1;
+                            parameter_fn = parameter_fn + 1;
                         }
-                        prior_function = prior_function + 1;
-                    }
-                    let mut parameter_fn: u32 = 0;
-                    while parameter_fn <= function_index {
-                        let prior_fn: TargetFunction = unsafe { *(functions + parameter_fn) };
-                        let mut prior_parameter: u32 = 0;
-                        while prior_parameter < prior_fn.parameter_count {
-                            if unsafe {
-                                (*(parameters + prior_fn.first_parameter + prior_parameter)).value_id
-                            } == instruction.result_value {
-                                return false;
-                            }
-                            prior_parameter = prior_parameter + 1;
-                        }
-                        parameter_fn = parameter_fn + 1;
                     }
                 }
 
@@ -1416,6 +1420,56 @@ pub fn target_module_validate_cfg(
 // Validate call targets against the function table, including external
 // declarations. This keeps a direct call's symbol, arity and scalar types
 // consistent before backend-specific ABI lowering.
+
+fn target_mark_definition(value: u32, count: u32, seen: *mut u64) -> bool {
+    if value == TARGET_VALUE_NONE { return true; }
+    if value > count { return false; }
+    let bit_index: u32 = value-1;
+    let word: *mut u64 = unsafe { seen+bit_index/64 };
+    let mask: u64 = (1 as u64) << ((bit_index%64) as u64);
+    unsafe {
+        if (*word & mask) != 0 { return false; }
+        *word = *word | mask;
+    }
+    return true;
+}
+
+// Prove global uniqueness once for modules within the compiler's value arena.
+// If this stronger proof is unavailable, retain the detailed CFG checks.
+fn target_unique_definitions(target_module: *const TargetModule,
+    functions: *const TargetFunction, parameters: *const TargetParameter,
+    blocks: *const TargetBlock, instructions: *const TargetInstruction) -> bool {
+    let limits: TargetModule = unsafe { *target_module };
+    if limits.value_count > 196608 { return false; }
+    let mut bitmap: [u64;3072] = 0;
+    let seen: *mut u64 = unsafe { bitmap as *mut u64 };
+    let mut ordinal: u32 = 0;
+    while ordinal < limits.function_count {
+        let function: *const TargetFunction = unsafe { functions+ordinal };
+        unsafe {
+            if !target_range_is_valid(function.first_parameter,function.parameter_count,limits.parameter_count)
+                || !target_range_is_valid(function.first_block,function.block_count,limits.block_count) { return false; }
+            let mut parameter: u32 = function.first_parameter;
+            while parameter < function.first_parameter+function.parameter_count {
+                if !target_mark_definition((*(parameters+parameter)).value_id,limits.value_count,seen) { return false; }
+                parameter += 1;
+            }
+            let mut block_index: u32 = function.first_block;
+            while block_index < function.first_block+function.block_count {
+                let block: *const TargetBlock = blocks+block_index;
+                if !target_range_is_valid(block.first_instruction,block.instruction_count,limits.instruction_count) { return false; }
+                let mut instruction: u32 = block.first_instruction;
+                while instruction < block.first_instruction+block.instruction_count {
+                    if !target_mark_definition((*(instructions+instruction)).result_value,limits.value_count,seen) { return false; }
+                    instruction += 1;
+                }
+                block_index += 1;
+            }
+        }
+        ordinal += 1;
+    }
+    return true;
+}
 
 pub fn target_debug_slices_valid(source_len: usize, block_count: u32, blocks: *const TargetBlock,
     instruction_count: u32, instructions: *const TargetInstruction) -> bool {
