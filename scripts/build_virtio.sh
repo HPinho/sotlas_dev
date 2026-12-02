@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && "${3:-}" != --run ) ]]; then
+    echo 'Usage: bash scripts/build_virtio.sh NATIVE_COMPILER FRESH_DIRECTORY [--run]' >&2
+    exit 1
+fi
+repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+compiler="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+[[ -x "$compiler" && ! -e "$2" ]] || { echo 'Require a native compiler and a fresh output directory.' >&2; exit 1; }
+mkdir -p "$2/src/sotlas/runtime"
+output="$(cd "$2" && pwd)"
+cp "$repository/examples/native_kernel_virtio/main.sotlas" "$output/src/"
+for name in pages kernel_x86 kernel_memory kernel_virtio_block; do
+    cp "$repository/runtime/native/$name.sotlas" "$output/src/sotlas/runtime/"
+done
+environment="$(command -v env)"
+native() { "$environment" PATH="$output/no-host-tools" "$compiler" "$@"; }
+native --build-obj "$output/kernel.o" "$output/src" "$output/src/main.sotlas"
+native --link-kernel "$output/kernel.o" "$output/kernel.elf" kernel_main
+echo "VirtIO kernel image: $output/kernel.elf"
+
+if [[ $# -eq 3 ]]; then
+    boot() {
+        local log="$1" status=0
+        shift
+        (cd "$output" && timeout 25s qemu-system-x86_64 -machine pc -accel tcg -cpu qemu64 -m 64M \
+            -kernel kernel.elf -no-reboot -display none -serial stdio -monitor none -nic none \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 "$@" > "$log" 2>&1) || status=$?
+        cat "$output/$log"
+        [[ $status -eq 85 ]] || { echo "VirtIO kernel exit $status, expected 85." >&2; exit 1; }
+    }
+    boot absent.log
+    grep -Fxq 'SOTLAS: no supported VirtIO block device' "$output/absent.log"
+    dd if=/dev/zero of="$output/disk.raw" bs=512 count=64 status=none
+    head -c 512 /dev/zero | LC_ALL=C tr '\000' '\074' |
+        dd of="$output/disk.raw" bs=512 count=1 conv=notrunc status=none
+    boot readonly.log -drive if=none,id=storage,file=disk.raw,format=raw,readonly=on \
+        -device virtio-blk-pci,drive=storage,disable-modern=on
+    grep -Fxq 'SOTLAS: no supported VirtIO block device' "$output/readonly.log"
+    boot disk.log -drive if=none,id=storage,file=disk.raw,format=raw,cache=writethrough \
+        -device virtio-blk-pci,drive=storage,disable-modern=on
+    grep -Fxq 'SOTLAS: VirtIO DMA read, write and IRQ OK' "$output/disk.log"
+    grep -Fxq 'SOTLAS: VirtIO queue wrapped and DMA pages reclaimed' "$output/disk.log"
+    head -c 512 /dev/zero | LC_ALL=C tr '\000' '\245' > "$output/expected-sector.bin"
+    dd if="$output/disk.raw" of="$output/written-sector.bin" bs=512 skip=4 count=1 status=none
+    cmp "$output/expected-sector.bin" "$output/written-sector.bin"
+    echo 'VirtIO boot verified: PCI discovery, DMA, INTx, read/write persistence and reset.'
+fi

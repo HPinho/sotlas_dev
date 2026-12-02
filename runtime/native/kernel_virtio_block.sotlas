@@ -1,0 +1,262 @@
+module sotlas::runtime::kernel_virtio_block;
+
+import sotlas::runtime::kernel_x86::*;
+import sotlas::runtime::kernel_memory::*;
+import sotlas::runtime::pages::*;
+
+@extern(C) fn sotlas_x86_in16(port:u16)->i64;
+@extern(C) fn sotlas_x86_in32(port:u16)->i64;
+@extern(C) fn sotlas_x86_out16(port:u16,value:u16)->i64;
+
+pub const NATIVE_BLOCK_SECTOR_BYTES:usize=512;
+
+static mut irq_port:u16=0;
+static mut irq_line:u32=0;
+static mut irq_generation:u64=0;
+
+pub struct NativeVirtioBlock {
+    pub span:NativePageSpan;
+    pub port:u16;
+    pub pci:u32;
+    pub command:u16;
+    pub master_mask:u8;
+    pub slave_mask:u8;
+    pub queue:usize;
+    pub used:usize;
+    pub queue_size:u16;
+    pub next:u16;
+    pub sectors:u64;
+    pub failed:bool;
+}
+
+fn block_empty()->NativeVirtioBlock {
+    return NativeVirtioBlock{span:native_page_invalid(),port:0,pci:0,command:0,master_mask:0,
+        slave_mask:0,queue:0,used:0,queue_size:0,next:0,sectors:0,failed:false};
+}
+
+fn pci_read(device:u32,register:u32)->u32 {
+    unsafe {
+        sotlas_x86_out32(3320,device|register);
+        return sotlas_x86_in32(3324) as u32;
+    }
+}
+
+fn pci_command(device:u32,command:u16)->void {
+    unsafe { sotlas_x86_out32(3320,device|4);sotlas_x86_out16(3324,command); }
+}
+
+fn find_block_device()->u32 {
+    let mut device:u32=0;
+    while device<256 {
+        let address:u32=0x8000_0000|(device<<8);
+        if pci_read(address,0)==0x1001_1af4 { return address; }
+        device+=1;
+    }
+    return 0;
+}
+
+fn block_capacity(port:u16)->u64 {
+    let low:u64=unsafe{sotlas_x86_in32(port+20)} as u64;
+    let high:u64=unsafe{sotlas_x86_in32(port+24)} as u64;
+    return low|(high<<32);
+}
+
+fn block_reset(port:u16)->bool {
+    unsafe {
+        sotlas_x86_out8(port+18,0);
+        let mut attempt:u32=0;
+        while attempt<10000 {
+            if sotlas_x86_in8(port+18)==0 && sotlas_x86_in32(port+8)==0 { return true; }
+            attempt+=1;
+        }
+    }
+    return false;
+}
+
+// Requires the Multiboot IDT/PIC, a running PIT and a live page allocator.
+// Only the boot processor may open or use this single legacy PCI queue.
+pub fn native_virtio_block_open()->NativeVirtioBlock {
+    if unsafe{irq_port}!=0 { return block_empty(); }
+    let device:u32=find_block_device();
+    if device==0 { return block_empty(); }
+    let bar:u32=pci_read(device,16);
+    let io_base:u32=bar&0xffff_fffc;
+    let interrupt:u32=pci_read(device,60);
+    let line:u32=interrupt&255;
+    if (bar&1)==0 || io_base==0 || io_base>65504 || line<3 || line>15
+        || ((interrupt>>8)&255)==0 { return block_empty(); }
+    let port:u16=io_base as u16;
+    let command:u16=pci_read(device,4) as u16;
+    pci_command(device,(command&0xfbff)|5);
+    if !block_reset(port) { pci_command(device,command);return block_empty(); }
+    unsafe {
+        sotlas_x86_out8(port+18,3);
+        sotlas_x86_out16(port+14,0);
+    }
+    let features:u32=unsafe{sotlas_x86_in32(port)} as u32;
+    let count:u16=unsafe{sotlas_x86_in16(port+12)} as u16;
+    let sectors:u64=block_capacity(port);
+    if (features&32)!=0 || count<4 || count>256 || (count&(count-1))!=0
+        || sectors==0 || block_capacity(port)!=sectors {
+        block_reset(port);pci_command(device,command);return block_empty();
+    }
+
+    let span:NativePageSpan=native_kernel_pages_allocate(4,1,true);
+    let queue:usize=native_kernel_page_address(span);
+    if queue==0 {
+        block_reset(port);pci_command(device,command);return block_empty();
+    }
+    let available_bytes:usize=(count as usize)*18+6;
+    let used:usize=queue+((available_bytes+4095)/4096)*4096;
+    let flags:u64=native_kernel_interrupts_disable();
+    let master:u8=unsafe{sotlas_x86_in8(33)} as u8;
+    let slave:u8=unsafe{sotlas_x86_in8(161)} as u8;
+    unsafe {
+        sotlas_x86_out32(port+4,0);
+        sotlas_x86_out32(port+8,(queue/4096) as u32);
+        sotlas_x86_in8(port+19);
+        sotlas_x86_out8(port+18,7);
+        if sotlas_x86_in8(port+18)!=7 {
+            if block_reset(port) { native_kernel_pages_release(span); }
+            pci_command(device,command);
+            native_kernel_interrupts_restore(flags);
+            return block_empty();
+        }
+        irq_port=port;
+        irq_line=line;
+        irq_generation=0;
+        if line<8 {
+            let mask:u8=((1 as u32)<<line) as u8;
+            sotlas_x86_out8(33,master&~mask);
+        } else {
+            let mask:u8=((1 as u32)<<(line-8)) as u8;
+            sotlas_x86_out8(161,slave&~mask);
+            sotlas_x86_out8(33,master&251);
+        }
+    }
+    native_kernel_interrupts_restore(flags);
+    return NativeVirtioBlock{span:span,port:port,pci:device,command:command,master_mask:master,
+        slave_mask:slave,queue:queue,used:used,queue_size:count,next:0,sectors:sectors,failed:false};
+}
+
+pub fn native_virtio_block_interrupt(vector:u32,error:u64)->bool {
+    let port:u16=unsafe{irq_port};
+    let line:u32=unsafe{irq_line};
+    if port==0 || error!=0 || vector!=32+line { return false; }
+    unsafe {
+        let status:u8=sotlas_x86_in8(port+19) as u8;
+        if (status&1)!=0 { irq_generation+=1; }
+        if line>=8 { sotlas_x86_out8(160,32); }
+        sotlas_x86_out8(32,32);
+    }
+    return true;
+}
+
+fn block_descriptor(slot:usize,address:usize,length:u32,flags:u16,next:u16)->void {
+    unsafe {
+        *(slot as *mut u64)=address as u64;
+        *((slot+8) as *mut u32)=length;
+        *((slot+12) as *mut u16)=flags;
+        *((slot+14) as *mut u16)=next;
+    }
+}
+
+fn block_request(device:&mut NativeVirtioBlock,sector:u64,source:*const u8,
+    destination:*mut u8,length:usize,write:bool)->bool {
+    if length!=NATIVE_BLOCK_SECTOR_BYTES || sector>=device.sectors || device.failed
+        || device.port==0 || device.port!=unsafe{irq_port}
+        || native_kernel_page_address(device.span)!=device.queue
+        || (write && source==null) || (!write && destination==null) { return false; }
+    let flags:u64=native_kernel_interrupts_disable();
+    let request:usize=device.queue+12288;
+    let payload:*mut u8=unsafe{(request+16) as *mut u8};
+    let status:*mut u8=unsafe{(request+528) as *mut u8};
+    let mut request_type:u32=0;
+    let mut data_flags:u16=3;
+    if write { request_type=1; data_flags=1; }
+    unsafe {
+        *(request as *mut u32)=request_type;
+        *((request+4) as *mut u32)=0;
+        *((request+8) as *mut u64)=sector;
+        *status=255;
+        if write {
+            let mut i:usize=0;
+            while i<512 { *(payload+i)=*(source+i);i+=1; }
+        }
+    }
+    block_descriptor(device.queue,request,16,1,1);
+    block_descriptor(device.queue+16,request+16,512,data_flags,2);
+    block_descriptor(device.queue+32,request+528,1,2,0);
+
+    let slot:usize=(device.next%device.queue_size) as usize;
+    let avail:usize=device.queue+(device.queue_size as usize)*16;
+    let used_idx:*const u16=unsafe{(device.used+2) as *const u16};
+    let before:u16=device.next;
+    let after:u16=((before as u32)+1) as u16;
+    let epoch:u64=unsafe{irq_generation};
+    let ticks:u64=native_kernel_timer_read();
+    unsafe { *((avail+4+slot*2) as *mut u16)=0; }
+    pulse;
+    unsafe { *((avail+2) as *mut u16)=after; }
+    pulse;
+    unsafe { sotlas_x86_out16(device.port+16,0); }
+    while (unsafe{irq_generation}==epoch || unsafe{*used_idx}==before)
+        && native_kernel_timer_read()-ticks<500 {
+        unsafe { sotlas_x86_wait_irq(); }
+    }
+    pulse;
+    if unsafe{irq_generation}==epoch || unsafe{*used_idx}!=after {
+        device.failed=true;
+        native_kernel_interrupts_restore(flags);
+        return false;
+    }
+    let used_entry:usize=device.used+4+slot*8;
+    let mut expected_length:u32=513;
+    if write { expected_length=1; }
+    let valid:bool=unsafe{*(used_entry as *const u32)}==0
+        && unsafe{*((used_entry+4) as *const u32)}==expected_length && unsafe{*status}==0;
+    device.next=after;
+    unsafe {
+        if valid && !write {
+            let mut i:usize=0;
+            while i<512 { *(destination+i)=*(payload+i);i+=1; }
+        }
+    }
+    native_kernel_interrupts_restore(flags);
+    return valid;
+}
+
+pub fn native_virtio_block_read(device:&mut NativeVirtioBlock,sector:u64,
+    destination:*mut u8,length:usize)->bool {
+    return block_request(device,sector,null,destination,length,false);
+}
+
+pub fn native_virtio_block_write(device:&mut NativeVirtioBlock,sector:u64,
+    source:*const u8,length:usize)->bool {
+    return block_request(device,sector,source,null,length,true);
+}
+
+pub fn native_virtio_block_close(device:&mut NativeVirtioBlock)->bool {
+    if device.port==0 || device.port!=unsafe{irq_port}
+        || native_kernel_page_address(device.span)!=device.queue { return false; }
+    let flags:u64=native_kernel_interrupts_disable();
+    unsafe {
+        sotlas_x86_out8(33,device.master_mask);
+        sotlas_x86_out8(161,device.slave_mask);
+    }
+    if !block_reset(device.port) {
+        device.failed=true; // DMA storage stays pinned until reset succeeds.
+        native_kernel_interrupts_restore(flags);
+        return false;
+    }
+    unsafe {
+        sotlas_x86_in8(device.port+19);
+        irq_port=0;
+        irq_line=0;
+    }
+    pci_command(device.pci,device.command);
+    let released:bool=native_kernel_pages_release(device.span);
+    device.port=0;
+    native_kernel_interrupts_restore(flags);
+    return released;
+}

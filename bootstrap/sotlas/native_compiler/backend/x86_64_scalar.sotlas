@@ -3258,7 +3258,7 @@ pub fn emit_elf64_module_object(
                         return false;
                     }
                 } else if instruction.opcode == TargetOpcode::SystemOp {
-                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=48 {
+                    if instruction.immediate_bits>=32 && instruction.immediate_bits<=51 {
                         platform_flags=platform_flags | 4;
                         let operation:u64=instruction.immediate_bits;
                         let expected:u32=target_bare_operand_count(operation);
@@ -3285,6 +3285,16 @@ pub fn emit_elf64_module_object(
                                 if operation==44 { opcode=836248079; }
                                 if !append_object_u32(output,capacity,&mut code,opcode)
                                     || !append_object_byte(output,capacity,&mut code,192) { return false; }
+                            } else if operation>=49 {
+                                // IN AX/EAX from DX, or OUT AX to DX.
+                                if operation!=51 && (!append_object_byte(output,capacity,&mut code,49)
+                                    || !append_object_byte(output,capacity,&mut code,192)) { return false; }
+                                if operation!=50 && !append_object_byte(output,capacity,&mut code,102) { return false; }
+                                let mut port_opcode:u8=237;
+                                if operation==51 { port_opcode=239; }
+                                if !append_object_byte(output,capacity,&mut code,port_opcode) { return false; }
+                                if operation==51 && (!append_object_byte(output,capacity,&mut code,49)
+                                    || !append_object_byte(output,capacity,&mut code,192)) { return false; }
                             } else if operation==48 {
                                 // EDI=value, EAX=number, then INT 0x80.
                                 if !append_object_u32(output,capacity,&mut code,3498690441)
