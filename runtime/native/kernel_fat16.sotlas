@@ -1,0 +1,305 @@
+module sotlas::runtime::kernel_fat16;
+
+import sotlas::runtime::kernel_virtio_block::*;
+
+pub const NATIVE_FAT_OK:u32=0;
+pub const NATIVE_FAT_INVALID:u32=1;
+pub const NATIVE_FAT_IO:u32=2;
+pub const NATIVE_FAT_CORRUPT:u32=3;
+pub const NATIVE_FAT_END:u32=4;
+pub const NATIVE_FAT_NOT_FOUND:u32=5;
+
+const FAT_CHAIN_END:u32=65535;
+
+pub struct NativeFat16 {
+    pub status:u32;
+    pub base:u64;
+    pub sectors:u32;
+    pub fat_start:u32;
+    pub fat_sectors:u32;
+    pub fat_copies:u32;
+    pub root:u32;
+    pub root_entries:u32;
+    pub data:u32;
+    pub clusters:u32;
+    pub sectors_per_cluster:u32;
+    pub device:u32;
+    pub generation:u64;
+}
+
+pub struct NativeFat16Entry {
+    pub status:u32;
+    pub cluster:u32;
+    pub size:u32;
+    pub directory:bool;
+    pub volume_base:u64;
+    pub generation:u64;
+}
+
+pub struct NativeFat16Directory {
+    pub cluster:u32;
+    pub index:u32;
+    pub status:u32;
+    pub budget:u32;
+    pub volume_base:u64;
+    pub generation:u64;
+}
+
+fn fat_empty(status:u32)->NativeFat16 {
+    return NativeFat16{status:status,base:0,sectors:0,fat_start:0,fat_sectors:0,fat_copies:0,
+        root:0,root_entries:0,data:0,clusters:0,sectors_per_cluster:0,device:0,generation:0};
+}
+
+fn fat_entry(status:u32)->NativeFat16Entry {
+    return NativeFat16Entry{status:status,cluster:0,size:0,directory:false,volume_base:0,generation:0};
+}
+
+fn fat_le16(bytes:*const u8,offset:usize)->u32 {
+    let low:u8=unsafe{*(bytes+offset)};
+    let high:u8=unsafe{*(bytes+offset+1)};
+    return (low as u32)|((high as u32)<<8);
+}
+
+fn fat_le32(bytes:*const u8,offset:usize)->u32 {
+    return fat_le16(bytes,offset)|(fat_le16(bytes,offset+2)<<16);
+}
+
+fn fat_live(volume:&NativeFat16,device:&mut NativeVirtioBlock)->bool {
+    return volume.status==NATIVE_FAT_OK && device.pci!=0 && device.pci==volume.device
+        && device.span.generation==volume.generation;
+}
+
+pub fn native_fat16_mount(device:&mut NativeVirtioBlock,base:u64,length:u64)->NativeFat16 {
+    if device.pci==0 || base>=device.sectors || length==0 || length>device.sectors-base {
+        return fat_empty(NATIVE_FAT_INVALID);
+    }
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    if !native_virtio_block_read(device,base,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    if fat_le16(buffer,510)!=0xaa55 || fat_le16(buffer,11)!=512 { return fat_empty(NATIVE_FAT_CORRUPT); }
+    let step:u32=(unsafe{*(buffer+13)}) as u32;
+    let reserved:u32=fat_le16(buffer,14);
+    let copies:u32=(unsafe{*(buffer+16)}) as u32;
+    let roots:u32=fat_le16(buffer,17);
+    let size16:u32=fat_le16(buffer,19);
+    let size32:u32=fat_le32(buffer,32);
+    let media:u32=(unsafe{*(buffer+21)}) as u32;
+    let fat_size:u32=fat_le16(buffer,22);
+    if step==0 || step>64 || (step&(step-1))!=0 || reserved==0 || (copies!=1 && copies!=2)
+        || roots==0 || roots%16!=0 || fat_size==0 || (size16!=0 && size32!=0)
+        || (media!=240 && media<248) { return fat_empty(NATIVE_FAT_CORRUPT); }
+    let mut total:u32=size16;
+    if total==0 { total=size32; }
+    let root:u32=reserved+copies*fat_size;
+    let data:u32=root+roots/16;
+    if total<=data || (total as u64)>length { return fat_empty(NATIVE_FAT_CORRUPT); }
+    let clusters:u32=(total-data)/step;
+    if clusters<4085 || clusters>=65525 || clusters+2>fat_size*256 {
+        return fat_empty(NATIVE_FAT_CORRUPT);
+    }
+    let mut copy:u32=0;
+    while copy<copies {
+        let sector:u64=base+((reserved+copy*fat_size) as u64);
+        if !native_virtio_block_read(device,sector,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+        if fat_le16(buffer,0)!=(0xff00|media) || (fat_le16(buffer,2)&0x3fff)!=0x3fff {
+            return fat_empty(NATIVE_FAT_CORRUPT);
+        }
+        copy+=1;
+    }
+    return NativeFat16{status:NATIVE_FAT_OK,base:base,sectors:total,fat_start:reserved,
+        fat_sectors:fat_size,fat_copies:copies,root:root,root_entries:roots,data:data,
+        clusters:clusters,sectors_per_cluster:step,device:device.pci,generation:device.span.generation};
+}
+
+fn fat_valid_cluster(volume:&NativeFat16,cluster:u32)->bool {
+    return cluster>=2 && cluster<0xfff0 && cluster-2<volume.clusters;
+}
+
+// 0 indicates a corrupt link, 1 an I/O failure and FAT_CHAIN_END an EOC marker.
+fn fat_link(volume:&NativeFat16,device:&mut NativeVirtioBlock,cluster:u32,buffer:*mut u8)->u32 {
+    if !fat_valid_cluster(volume,cluster) { return 0; }
+    let sector:u64=volume.base+((volume.fat_start+cluster/256) as u64);
+    let offset:usize=((cluster%256) as usize)*2;
+    if !native_virtio_block_read(device,sector,buffer,512) { return 1; }
+    let entry:u32=fat_le16(buffer,offset);
+    if volume.fat_copies==2 {
+        if !native_virtio_block_read(device,sector+(volume.fat_sectors as u64),buffer,512) { return 1; }
+        if fat_le16(buffer,offset)!=entry { return 0; }
+    }
+    if entry>=0xfff8 { return FAT_CHAIN_END; }
+    if !fat_valid_cluster(volume,entry) { return 0; }
+    return entry;
+}
+
+// Bound every traversal and detect loops without growing kernel memory.
+fn fat_chain(volume:&NativeFat16,device:&mut NativeVirtioBlock,start:u32,limit:u32)->i64 {
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut cluster:u32=start;
+    let mut count:u32=0;
+    let mut anchor:u32=start;
+    let mut period:u32=1;
+    let mut distance:u32=0;
+    while count<limit {
+        let next:u32=fat_link(volume,device,cluster,buffer);
+        count+=1;
+        if next==FAT_CHAIN_END { return count as i64; }
+        if next==1 { return -2; }
+        if next==0 || next==anchor { return -3; }
+        distance+=1;
+        if distance==period { anchor=next;period*=2;distance=0; }
+        cluster=next;
+    }
+    return -3;
+}
+
+pub fn native_fat16_directory(volume:&NativeFat16,device:&mut NativeVirtioBlock,cluster:u32)->NativeFat16Directory {
+    if !fat_live(volume,device) {
+        return NativeFat16Directory{cluster:0,index:0,status:NATIVE_FAT_INVALID,budget:0,
+            volume_base:0,generation:0};
+    }
+    if cluster==0 {
+        return NativeFat16Directory{cluster:0,index:0,status:NATIVE_FAT_OK,budget:volume.root_entries,
+            volume_base:volume.base,generation:volume.generation};
+    }
+    let length:i64=fat_chain(volume,device,cluster,volume.clusters);
+    let mut status:u32=NATIVE_FAT_OK;
+    let mut budget:u32=0;
+    if length==-2 { status=NATIVE_FAT_IO; }
+    else if length<0 { status=NATIVE_FAT_CORRUPT; }
+    else { budget=length as u32; }
+    return NativeFat16Directory{cluster:cluster,index:0,status:status,budget:budget,
+        volume_base:volume.base,generation:volume.generation};
+}
+
+fn fat_cluster_sector(volume:&NativeFat16,cluster:u32)->u32 {
+    return volume.data+(cluster-2)*volume.sectors_per_cluster;
+}
+
+// Writes an 11-byte, space-padded short name only when it returns an entry.
+pub fn native_fat16_next(volume:&NativeFat16,device:&mut NativeVirtioBlock,dir:&mut NativeFat16Directory,
+    name:*mut u8)->NativeFat16Entry {
+    if !fat_live(volume,device) || name==null || dir.generation!=volume.generation
+        || dir.volume_base!=volume.base { return fat_entry(NATIVE_FAT_INVALID); }
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut loaded:u32=0;
+    while dir.status==NATIVE_FAT_OK && dir.budget!=0 {
+        let mut sector:u32=volume.root+dir.index/16;
+        if dir.cluster!=0 {
+            if !fat_valid_cluster(volume,dir.cluster) {
+                dir.status=NATIVE_FAT_CORRUPT;return fat_entry(dir.status);
+            }
+            let slots:u32=volume.sectors_per_cluster*16;
+            if dir.index==slots {
+                dir.budget-=1;
+                if dir.budget==0 { break; }
+                let next:u32=fat_link(volume,device,dir.cluster,buffer);
+                if next==1 { dir.status=NATIVE_FAT_IO;return fat_entry(dir.status); }
+                if next==0 || next==FAT_CHAIN_END {
+                    dir.status=NATIVE_FAT_CORRUPT;return fat_entry(dir.status);
+                }
+                dir.cluster=next;
+                dir.index=0;
+                loaded=0;
+            }
+            sector=fat_cluster_sector(volume,dir.cluster)+dir.index/16;
+        } else {
+            dir.budget-=1;
+        }
+        if loaded!=sector {
+            if !native_virtio_block_read(device,volume.base+(sector as u64),buffer,512) {
+                dir.status=NATIVE_FAT_IO;return fat_entry(dir.status);
+            }
+            loaded=sector;
+        }
+        let offset:usize=((dir.index%16) as usize)*32;
+        let first:u8=unsafe{*(buffer+offset)};
+        let attributes:u8=unsafe{*(buffer+offset+11)};
+        dir.index+=1;
+        if first==0 { break; }
+        if first!=229 && first!=46 && (attributes&8)==0 {
+            let cluster:u32=fat_le16(buffer,offset+26);
+            let size:u32=fat_le32(buffer,offset+28);
+            let directory:bool=(attributes&16)!=0;
+            if (directory && (size!=0 || !fat_valid_cluster(volume,cluster)))
+                || (!directory && ((size==0 && cluster!=0) || (size!=0 && !fat_valid_cluster(volume,cluster)))) {
+                dir.status=NATIVE_FAT_CORRUPT;return fat_entry(dir.status);
+            }
+            let mut i:usize=0;
+            while i<11 { unsafe{*(name+i)=*(buffer+offset+i);}i+=1; }
+            return NativeFat16Entry{status:NATIVE_FAT_OK,cluster:cluster,size:size,directory:directory,
+                volume_base:volume.base,generation:volume.generation};
+        }
+    }
+    if dir.status==NATIVE_FAT_OK { dir.status=NATIVE_FAT_END; }
+    return fat_entry(dir.status);
+}
+
+pub fn native_fat16_lookup(volume:&NativeFat16,device:&mut NativeVirtioBlock,cluster:u32,
+    name:*const u8,length:usize)->NativeFat16Entry {
+    if name==null || length!=11 { return fat_entry(NATIVE_FAT_INVALID); }
+    let mut dir:NativeFat16Directory=native_fat16_directory(volume,device,cluster);
+    let mut entry_name:[u8;11]=0;
+    let out:*mut u8=unsafe{entry_name as *mut u8};
+    while true {
+        let entry:NativeFat16Entry=native_fat16_next(volume,device,&mut dir,out);
+        if entry.status==NATIVE_FAT_END { return fat_entry(NATIVE_FAT_NOT_FOUND); }
+        if entry.status!=NATIVE_FAT_OK { return entry; }
+        let mut match_length:usize=0;
+        while match_length<11 {
+            if unsafe{*(name+match_length)}!=unsafe{*(out+match_length)} { break; }
+            match_length+=1;
+        }
+        if match_length==11 { return entry; }
+    }
+    return fat_entry(NATIVE_FAT_NOT_FOUND);
+}
+
+pub fn native_fat16_read(volume:&NativeFat16,device:&mut NativeVirtioBlock,file:&NativeFat16Entry,
+    offset:u32,output:*mut u8,length:u32)->u32 {
+    if !fat_live(volume,device) || file.status!=NATIVE_FAT_OK || file.directory
+        || file.generation!=volume.generation || file.volume_base!=volume.base
+        || offset>file.size || length>file.size-offset || (length!=0 && output==null) { return NATIVE_FAT_INVALID; }
+    if length==0 { return NATIVE_FAT_OK; }
+    let cluster_bytes:u32=volume.sectors_per_cluster*512;
+    let needed:u32=(file.size-1)/cluster_bytes+1;
+    if needed>volume.clusters { return NATIVE_FAT_CORRUPT; }
+    let chain:i64=fat_chain(volume,device,file.cluster,needed);
+    if chain==-2 { return NATIVE_FAT_IO; }
+    if chain!=(needed as i64) { return NATIVE_FAT_CORRUPT; }
+
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut cluster:u32=file.cluster;
+    let mut skip:u32=offset/cluster_bytes;
+    while skip!=0 {
+        cluster=fat_link(volume,device,cluster,buffer);
+        if cluster==1 { return NATIVE_FAT_IO; }
+        if !fat_valid_cluster(volume,cluster) { return NATIVE_FAT_CORRUPT; }
+        skip-=1;
+    }
+    let mut within:u32=offset%cluster_bytes;
+    let mut copied:u32=0;
+    while copied<length {
+        let sector:u32=fat_cluster_sector(volume,cluster)+within/512;
+        if !native_virtio_block_read(device,volume.base+(sector as u64),buffer,512) { return NATIVE_FAT_IO; }
+        let start:u32=within%512;
+        let mut chunk:u32=512-start;
+        if chunk>length-copied { chunk=length-copied; }
+        let mut i:u32=0;
+        while i<chunk {
+            unsafe{*(output+((copied+i) as usize))=*(buffer+((start+i) as usize));}
+            i+=1;
+        }
+        copied+=chunk;
+        within+=chunk;
+        if within==cluster_bytes && copied<length {
+            cluster=fat_link(volume,device,cluster,buffer);
+            if cluster==1 { return NATIVE_FAT_IO; }
+            if !fat_valid_cluster(volume,cluster) { return NATIVE_FAT_CORRUPT; }
+            within=0;
+        }
+    }
+    return NATIVE_FAT_OK;
+}

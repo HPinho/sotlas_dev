@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 2 || $# -gt 3 || ( $# -eq 3 && "${3:-}" != --run ) ]]; then
+    echo 'Usage: bash scripts/build_fat16.sh NATIVE_COMPILER FRESH_DIRECTORY [--run]' >&2
+    exit 1
+fi
+repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+compiler="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+[[ -x "$compiler" && ! -e "$2" ]] || { echo 'Require a native compiler and a fresh output directory.' >&2; exit 1; }
+mkdir -p "$2/src/sotlas/runtime"
+output="$(cd "$2" && pwd)"
+cp "$repository/examples/native_kernel_fat16/main.sotlas" "$output/src/"
+for name in pages kernel_x86 kernel_memory kernel_vm kernel_virtio_pci kernel_virtio_block kernel_fat16; do
+    cp "$repository/runtime/native/$name.sotlas" "$output/src/sotlas/runtime/"
+done
+environment="$(command -v env)"
+native() { "$environment" PATH="$output/no-host-tools" "$compiler" "$@"; }
+native --build-obj "$output/kernel.o" "$output/src" "$output/src/main.sotlas"
+native --link-kernel "$output/kernel.o" "$output/kernel.elf" kernel_main
+echo "FAT16 kernel image: $output/kernel.elf"
+[[ $# -eq 3 ]] || exit 0
+
+# A volume at LBA 16, with two mirrored FATs, a chained subdirectory and a
+# fragmented file. The kernel discovers all offsets from the BPB and FATs.
+disk="$output/disk.raw"
+truncate -s $((4216 * 512)) "$disk"
+patch() { dd of="$disk" bs=1 seek="$1" conv=notrunc status=none; }
+u8() { printf '%b' "$(printf '\\%03o' "$(($1 & 255))")"; }
+le16() { u8 "$1"; u8 "$(($1 >> 8))"; }
+le32() { le16 "$1"; le16 "$(($1 >> 16))"; }
+{
+    printf '\353\074\220SOTLAS  '
+    le16 512; u8 1; le16 1; u8 2
+    le16 32; le16 4200; u8 248; le16 17
+    le16 63; le16 16; le32 16; le32 0
+    printf '\200\000\051'; le32 1
+    printf 'SOTLAS VOL FAT16   '
+} | patch $((16 * 512))
+le16 43605 | patch $((17 * 512 - 2))
+for fat in 17 34; do
+    {
+        le16 65528; le16 65535
+        le16 8; le16 9; le16 0; le16 5
+        if [[ $fat -eq 17 ]]; then le16 65535; else le16 65527; fi
+        le16 0; le16 65535; le16 65535; le16 65535
+    } | patch $((fat * 512))
+done
+entry() {
+    printf '%s' "$1"
+    u8 "$2"
+    printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000'
+    le16 "$3"; le32 "$4"
+}
+{
+    entry 'SOTLAS VOL ' 8 0 0
+    entry 'BOOT       ' 16 2 0
+    entry 'EMPTY   TXT' 32 0 0
+    entry 'LOOP    BIN' 32 5 700
+    entry 'BROKEN  BIN' 32 6 1
+    entry 'DAMAGED BIN' 32 10 1
+} | patch $((51 * 512))
+{
+    entry '.          ' 16 2 0
+    entry '..         ' 16 0 0
+    for ((index=2; index<16; index++)); do entry $'\345          ' 0 0 0; done
+} | patch $((53 * 512))
+entry 'SYSTEM  BIN' 32 3 700 | patch $((59 * 512))
+head -c 512 /dev/zero | LC_ALL=C tr '\000' A | patch $((54 * 512))
+head -c 188 /dev/zero | LC_ALL=C tr '\000' B | patch $((60 * 512))
+cat > "$output/disk-errors.conf" <<'EOF'
+[inject-error]
+event = "read_aio"
+sector = "61"
+errno = "5"
+once = "on"
+EOF
+
+boot() {
+    local mode="$1" status=0
+    (cd "$output" && timeout 25s qemu-system-x86_64 -machine pc -accel tcg -cpu qemu64 -m 64M \
+        -kernel kernel.elf -no-reboot -display none -serial stdio -monitor none -nic none \
+        -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+        -drive if=none,id=disk,file=blkdebug:disk-errors.conf:disk.raw,format=raw,readonly=on,rerror=report \
+        -device "virtio-blk-pci,drive=disk,$mode" > "$mode.log" 2>&1) || status=$?
+    cat "$output/$mode.log"
+    [[ $status -eq 85 ]] || { echo "FAT16 kernel exit $status, expected 85." >&2; exit 1; }
+    grep -Fxq 'SOTLAS: FAT16 mount, directory and fragmented read OK' "$output/$mode.log"
+    grep -Fxq 'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' "$output/$mode.log"
+}
+boot disable-modern=on
+boot disable-legacy=on

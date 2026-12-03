@@ -1,0 +1,43 @@
+# Read-only FAT16 in the Sotlas kernel
+
+The freestanding x86-64 kernel can mount a FAT16 volume on a VirtIO disk,
+list a directory and read part of a file. It supports the fixed root
+directory, cluster-chained subdirectories and fragmented file data. The
+native compiler emits and links the kernel without Python, C or an
+external linker.
+
+```sh
+bash scripts/build_fat16.sh ./bin/sotlas-native build/kernel-fat16 --run
+```
+
+The test boots the same kernel with legacy and modern PCI transports in
+QEMU. It checks a volume at a nonzero LBA, an empty file, a chained
+subdirectory and reads across a cluster boundary and at EOF. It rejects
+malformed geometry, cyclic chains and disagreeing FAT entries. It also
+checks that a device I/O error is distinct from filesystem corruption and
+that stale mounts and file entries are rejected after device reopen.
+
+## Read files
+
+- Call `native_fat16_mount` with an open VirtIO handle and the volume's
+  starting LBA and sector span. The runtime checks the BPB and the
+  reserved entries in each FAT before accepting the mount.
+- Use `native_fat16_directory` with cluster zero for the root. Pass the
+  starting cluster of a directory entry to open a subdirectory.
+  `native_fat16_next` returns metadata and writes the 11-byte short name
+  into the caller's buffer. Deleted entries, volume labels, long-name
+  records and dot entries are skipped.
+- Use `native_fat16_lookup` to find a directory entry by the exact,
+  space-padded 8.3 name stored on disk. Pass a file entry to
+  `native_fat16_read` with a byte offset, buffer and length inside the file.
+  The runtime checks the allocation chain before copying any file data.
+  An I/O failure during the data copy can leave an already-read prefix in
+  the output.
+
+Keep the volume unchanged while its entries and cursors are in use. This
+profile uses 512-byte sectors, 1 to 64 sectors per cluster and one or two
+FATs. With two FATs, traversed entries must agree. The driver allocates
+no filesystem heap storage. Partition table discovery, FAT12, FAT32,
+Unicode long names and filesystem mutation remain outside this profile.
+The on-disk format follows the
+[Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf).

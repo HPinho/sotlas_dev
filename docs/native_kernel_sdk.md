@@ -97,6 +97,8 @@ own OVMF gate and a [two-process profile](native_kernel_processes.md)
 with isolated ring-3 execution and PIT preemption. The separate
 [VirtIO storage example](native_kernel_virtio.md) tests legacy and modern
 PCI disks in QEMU, including flush and recovery after an I/O failure.
+The [FAT16 example](native_kernel_fat16.md) uses those drivers to enumerate
+directories and read files from a read-only volume.
 General ownership and lifetime parity, SMP, arbitrary user programs and
 drivers for physical hardware remain separate work.
 

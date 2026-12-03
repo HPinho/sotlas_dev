@@ -432,6 +432,10 @@ jobs:
       if: matrix.target == 'linux'
       shell: bash
       run: bash 'build/sdk installed/scripts/build_virtio.sh' 'build/sdk installed/bin/sotlas-native' build/kernel-virtio --run
+    - name: Verify installed Sotlas FAT16 filesystem in QEMU
+      if: matrix.target == 'linux'
+      shell: bash
+      run: bash 'build/sdk installed/scripts/build_fat16.sh' 'build/sdk installed/bin/sotlas-native' build/kernel-fat16 --run
     - name: Set up Node.js for installed native VSIX validation
       uses: actions/setup-node@v4
       with:

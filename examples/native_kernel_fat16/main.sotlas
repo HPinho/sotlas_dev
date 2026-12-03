@@ -1,0 +1,86 @@
+barecore;
+module examples::native_kernel_fat16;
+import sotlas::runtime::kernel_x86::*;
+import sotlas::runtime::kernel_memory::*;
+import sotlas::runtime::kernel_vm::*;
+import sotlas::runtime::kernel_virtio_block::*;
+import sotlas::runtime::kernel_fat16::*;
+
+pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
+    if native_kernel_timer_interrupt(vector,error) || native_virtio_block_interrupt(vector,error) { return 0; }
+    return native_kernel_qemu_exit(1);
+}
+
+fn same_name(a:*const u8,b:*const u8)->bool {
+    let mut index:usize=0;
+    while index<11 {
+        if unsafe{*(a+index)}!=unsafe{*(b+index)} { return false; }
+        index+=1;
+    }
+    return true;
+}
+
+pub fn kernel_main(magic:u32,info:u32)->u32 {
+    if !native_kernel_serial_init() || !native_kernel_interrupts_install()
+        || !native_kernel_pages_init(magic,info) || !native_kernel_vm_init()
+        || !native_kernel_timer_start(500) { return native_kernel_qemu_exit(2); }
+    let free:usize=native_kernel_pages_free();
+    let mut disk:NativeVirtioBlock=native_virtio_block_open_at(NATIVE_VM_BASE);
+    if disk.pci==0 || !disk.read_only { return native_kernel_qemu_exit(3); }
+    let invalid:NativeFat16=native_fat16_mount(&mut disk,16,4199);
+    let no_signature:NativeFat16=native_fat16_mount(&mut disk,15,4200);
+    let volume:NativeFat16=native_fat16_mount(&mut disk,16,4200);
+    if invalid.status!=NATIVE_FAT_CORRUPT || no_signature.status!=NATIVE_FAT_CORRUPT
+        || volume.status!=NATIVE_FAT_OK || volume.fat_copies!=2 {
+        return native_kernel_qemu_exit(4);
+    }
+    let mut dir:NativeFat16Directory=native_fat16_directory(&volume,&mut disk,0);
+    let mut name:[u8;11]=0;
+    let name_buffer:*mut u8=unsafe{name as *mut u8};
+    let boot:NativeFat16Entry=native_fat16_next(&volume,&mut disk,&mut dir,name_buffer);
+    if boot.status!=NATIVE_FAT_OK || !boot.directory || !same_name(name_buffer,"BOOT       ") {
+        return native_kernel_qemu_exit(5);
+    }
+    let empty:NativeFat16Entry=native_fat16_next(&volume,&mut disk,&mut dir,name_buffer);
+    if empty.status!=NATIVE_FAT_OK || empty.directory || empty.size!=0
+        || !same_name(name_buffer,"EMPTY   TXT")
+        || native_fat16_read(&volume,&mut disk,&empty,0,null,0)!=NATIVE_FAT_OK {
+        return native_kernel_qemu_exit(6);
+    }
+    let nested:NativeFat16Entry=native_fat16_lookup(&volume,&mut disk,boot.cluster,"SYSTEM BIN ",11);
+    let file:NativeFat16Entry=native_fat16_lookup(&volume,&mut disk,boot.cluster,"SYSTEM  BIN",11);
+    if nested.status!=NATIVE_FAT_NOT_FOUND || file.status!=NATIVE_FAT_OK || file.size!=700 {
+        return native_kernel_qemu_exit(7);
+    }
+    let mut bytes:[u8;8]=0;
+    let output:*mut u8=unsafe{bytes as *mut u8};
+    if native_fat16_read(&volume,&mut disk,&file,510,output,5)!=NATIVE_FAT_OK
+        || bytes[0]!=65 || bytes[1]!=65 || bytes[2]!=66 || bytes[3]!=66 || bytes[4]!=66
+        || native_fat16_read(&volume,&mut disk,&file,699,output,1)!=NATIVE_FAT_OK || bytes[0]!=66
+        || native_fat16_read(&volume,&mut disk,&file,699,output,2)!=NATIVE_FAT_INVALID {
+        return native_kernel_qemu_exit(8);
+    }
+    let looped:NativeFat16Entry=native_fat16_lookup(&volume,&mut disk,0,"LOOP    BIN",11);
+    let broken:NativeFat16Entry=native_fat16_lookup(&volume,&mut disk,0,"BROKEN  BIN",11);
+    let cycle:NativeFat16Directory=native_fat16_directory(&volume,&mut disk,looped.cluster);
+    let damaged:NativeFat16Entry=native_fat16_lookup(&volume,&mut disk,0,"DAMAGED BIN",11);
+    if native_fat16_read(&volume,&mut disk,&looped,0,output,1)!=NATIVE_FAT_CORRUPT
+        || native_fat16_read(&volume,&mut disk,&broken,0,output,1)!=NATIVE_FAT_CORRUPT
+        || cycle.status!=NATIVE_FAT_CORRUPT
+        || native_fat16_read(&volume,&mut disk,&damaged,0,output,1)!=NATIVE_FAT_IO
+        || bytes[0]!=66 { return native_kernel_qemu_exit(9); }
+    if !native_virtio_block_close(&mut disk) || native_kernel_pages_free()!=free {
+        return native_kernel_qemu_exit(10);
+    }
+    let mut reopened:NativeVirtioBlock=native_virtio_block_open_at(NATIVE_VM_BASE);
+    let remount:NativeFat16=native_fat16_mount(&mut reopened,16,4200);
+    if remount.status!=NATIVE_FAT_OK
+        || native_fat16_read(&volume,&mut reopened,&file,0,output,1)!=NATIVE_FAT_INVALID
+        || native_fat16_read(&remount,&mut reopened,&file,0,output,1)!=NATIVE_FAT_INVALID
+        || !native_virtio_block_close(&mut reopened) || native_kernel_pages_free()!=free {
+        return native_kernel_qemu_exit(11);
+    }
+    native_kernel_serial_write("SOTLAS: FAT16 mount, directory and fragmented read OK\n",54);
+    native_kernel_serial_write("SOTLAS: FAT16 invalid geometry, cycle and mirror rejected\n",58);
+    return native_kernel_qemu_exit(42);
+}
