@@ -45,6 +45,12 @@ pub struct NativeFat16Directory {
     pub generation:u64;
 }
 
+pub struct NativeFat16Partition {
+    pub status:u32;
+    pub base:u64;
+    pub sectors:u64;
+}
+
 fn fat_empty(status:u32)->NativeFat16 {
     return NativeFat16{status:status,base:0,sectors:0,fat_start:0,fat_sectors:0,fat_copies:0,
         root:0,root_entries:0,data:0,clusters:0,sectors_per_cluster:0,device:0,generation:0};
@@ -62,6 +68,62 @@ fn fat_le16(bytes:*const u8,offset:usize)->u32 {
 
 fn fat_le32(bytes:*const u8,offset:usize)->u32 {
     return fat_le16(bytes,offset)|(fat_le16(bytes,offset+2)<<16);
+}
+
+fn fat_partition(status:u32)->NativeFat16Partition {
+    return NativeFat16Partition{status:status,base:0,sectors:0};
+}
+
+// Accept a primary FAT16 partition by its zero-based MBR slot. Validate
+// occupied intervals before trusting the selected partition's bounds.
+pub fn native_fat16_mbr_partition(bytes:*const u8,length:usize,disk_sectors:u64,
+    slot:u32)->NativeFat16Partition {
+    if bytes==null || length!=512 || disk_sectors==0 || slot>=4 {
+        return fat_partition(NATIVE_FAT_INVALID);
+    }
+    if fat_le16(bytes,510)!=0xaa55 { return fat_partition(NATIVE_FAT_CORRUPT); }
+    let mut result:NativeFat16Partition=fat_partition(NATIVE_FAT_NOT_FOUND);
+    let mut index:u32=0;
+    while index<4 {
+        let offset:usize=446+(index as usize)*16;
+        let boot:u8=unsafe{*(bytes+offset)};
+        let kind:u8=unsafe{*(bytes+offset+4)};
+        let base:u64=fat_le32(bytes,offset+8) as u64;
+        let sectors:u64=fat_le32(bytes,offset+12) as u64;
+        if kind==0 {
+            if boot!=0 || base!=0 || sectors!=0 { return fat_partition(NATIVE_FAT_CORRUPT); }
+        } else {
+            if (boot!=0 && boot!=128) || base==0 || base>=disk_sectors || sectors==0
+                || sectors>disk_sectors-base || base+sectors>0x100000000 {
+                return fat_partition(NATIVE_FAT_CORRUPT);
+            }
+            let mut earlier:u32=0;
+            while earlier<index {
+                let prior:usize=446+(earlier as usize)*16;
+                let start:u64=fat_le32(bytes,prior+8) as u64;
+                let size:u64=fat_le32(bytes,prior+12) as u64;
+                if size!=0 && base<start+size && start<base+sectors {
+                    return fat_partition(NATIVE_FAT_CORRUPT);
+                }
+                earlier+=1;
+            }
+            if index==slot && (kind==4 || kind==6 || kind==14) {
+                result=NativeFat16Partition{status:NATIVE_FAT_OK,base:base,sectors:sectors};
+            }
+        }
+        index+=1;
+    }
+    return result;
+}
+
+pub fn native_fat16_mount_mbr(device:&mut NativeVirtioBlock,slot:u32)->NativeFat16 {
+    if device.pci==0 || slot>=4 { return fat_empty(NATIVE_FAT_INVALID); }
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    if !native_virtio_block_read(device,0,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    let partition:NativeFat16Partition=native_fat16_mbr_partition(buffer,512,device.sectors,slot);
+    if partition.status!=NATIVE_FAT_OK { return fat_empty(partition.status); }
+    return native_fat16_mount(device,partition.base,partition.sectors);
 }
 
 fn fat_live(volume:&NativeFat16,device:&mut NativeVirtioBlock)->bool {

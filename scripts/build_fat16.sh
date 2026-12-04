@@ -29,6 +29,16 @@ patch() { dd of="$disk" bs=1 seek="$1" conv=notrunc status=none; }
 u8() { printf '%b' "$(printf '\\%03o' "$(($1 & 255))")"; }
 le16() { u8 "$1"; u8 "$(($1 >> 8))"; }
 le32() { le16 "$1"; le16 "$(($1 >> 16))"; }
+mbr_entry() {
+    u8 "$1"; u8 0; u8 0; u8 0
+    u8 "$2"; u8 0; u8 0; u8 0
+    le32 "$3"; le32 "$4"
+}
+{
+    mbr_entry 0 131 1 15
+    mbr_entry 128 14 16 4200
+} | patch 446
+le16 43605 | patch 510
 {
     printf '\353\074\220SOTLAS  '
     le16 512; u8 1; le16 1; u8 2
@@ -87,6 +97,7 @@ boot() {
     [[ $status -eq 85 ]] || { echo "FAT16 kernel exit $status, expected 85." >&2; exit 1; }
     grep -Fxq 'SOTLAS: FAT16 mount, directory and fragmented read OK' "$output/$mode.log"
     grep -Fxq 'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' "$output/$mode.log"
+    grep -Fxq 'SOTLAS: FAT16 primary MBR discovery and validation OK' "$output/$mode.log"
 }
 boot disable-modern=on
 boot disable-legacy=on
