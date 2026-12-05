@@ -10,6 +10,7 @@ pub const NATIVE_FAT_END:u32=4;
 pub const NATIVE_FAT_NOT_FOUND:u32=5;
 
 const FAT_CHAIN_END:u32=65535;
+const FAT_EBR_LIMIT:u32=128;
 
 pub struct NativeFat16 {
     pub status:u32;
@@ -76,8 +77,13 @@ fn fat_partition(status:u32)->NativeFat16Partition {
 
 // Accept a primary FAT16 partition by its zero-based MBR slot. Validate
 // occupied intervals before trusting the selected partition's bounds.
-pub fn native_fat16_mbr_partition(bytes:*const u8,length:usize,disk_sectors:u64,
-    slot:u32)->NativeFat16Partition {
+fn fat_partition_type(kind:u8,extended:bool)->bool {
+    if extended { return kind==5 || kind==15 || kind==133; }
+    return kind==4 || kind==6 || kind==14;
+}
+
+fn fat_mbr_partition(bytes:*const u8,length:usize,disk_sectors:u64,
+    slot:u32,extended:bool)->NativeFat16Partition {
     if bytes==null || length!=512 || disk_sectors==0 || slot>=4 {
         return fat_partition(NATIVE_FAT_INVALID);
     }
@@ -107,13 +113,18 @@ pub fn native_fat16_mbr_partition(bytes:*const u8,length:usize,disk_sectors:u64,
                 }
                 earlier+=1;
             }
-            if index==slot && (kind==4 || kind==6 || kind==14) {
+            if index==slot && fat_partition_type(kind,extended) {
                 result=NativeFat16Partition{status:NATIVE_FAT_OK,base:base,sectors:sectors};
             }
         }
         index+=1;
     }
     return result;
+}
+
+pub fn native_fat16_mbr_partition(bytes:*const u8,length:usize,disk_sectors:u64,
+    slot:u32)->NativeFat16Partition {
+    return fat_mbr_partition(bytes,length,disk_sectors,slot,false);
 }
 
 pub fn native_fat16_mount_mbr(device:&mut NativeVirtioBlock,slot:u32)->NativeFat16 {
@@ -124,6 +135,62 @@ pub fn native_fat16_mount_mbr(device:&mut NativeVirtioBlock,slot:u32)->NativeFat
     let partition:NativeFat16Partition=native_fat16_mbr_partition(buffer,512,device.sectors,slot);
     if partition.status!=NATIVE_FAT_OK { return fat_empty(partition.status); }
     return native_fat16_mount(device,partition.base,partition.sectors);
+}
+
+// The first EBR entry is relative to the EBR itself. The second entry
+// points to the next EBR relative to the start of the extended partition.
+pub fn native_fat16_mount_logical(device:&mut NativeVirtioBlock,slot:u32,
+    logical:u32)->NativeFat16 {
+    if device.pci==0 || slot>=4 || logical>=FAT_EBR_LIMIT { return fat_empty(NATIVE_FAT_INVALID); }
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    if !native_virtio_block_read(device,0,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    let extended:NativeFat16Partition=fat_mbr_partition(buffer,512,device.sectors,slot,true);
+    if extended.status!=NATIVE_FAT_OK { return fat_empty(extended.status); }
+
+    let end:u64=extended.base+extended.sectors;
+    let mut ebr:u64=extended.base;
+    let mut index:u32=0;
+    let mut selected:NativeFat16Partition=fat_partition(NATIVE_FAT_NOT_FOUND);
+    while index<FAT_EBR_LIMIT {
+        if !native_virtio_block_read(device,ebr,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+        if fat_le16(buffer,510)!=0xaa55 { return fat_empty(NATIVE_FAT_CORRUPT); }
+        let boot:u8=unsafe{*(buffer+446)};
+        let kind:u8=unsafe{*(buffer+450)};
+        let relative:u64=fat_le32(buffer,454) as u64;
+        let size:u64=fat_le32(buffer,458) as u64;
+        let base:u64=ebr+relative;
+        if (boot!=0 && boot!=128) || kind==0 || fat_partition_type(kind,true)
+            || kind==238 || relative==0 || base>=end || size==0 || size>end-base {
+            return fat_empty(NATIVE_FAT_CORRUPT);
+        }
+        if index==logical && fat_partition_type(kind,false) {
+            selected=NativeFat16Partition{status:NATIVE_FAT_OK,base:base,sectors:size};
+        }
+        let mut unused:usize=478;
+        while unused<510 {
+            if unsafe{*(buffer+unused)}!=0 { return fat_empty(NATIVE_FAT_CORRUPT); }
+            unused+=1;
+        }
+        let link_boot:u8=unsafe{*(buffer+462)};
+        let link_kind:u8=unsafe{*(buffer+466)};
+        let link_start:u64=fat_le32(buffer,470) as u64;
+        let link_size:u64=fat_le32(buffer,474) as u64;
+        if link_boot!=0 { return fat_empty(NATIVE_FAT_CORRUPT); }
+        if link_kind==0 && link_start==0 && link_size==0 {
+            if selected.status!=NATIVE_FAT_OK { return fat_empty(selected.status); }
+            return native_fat16_mount(device,selected.base,selected.sectors);
+        }
+        let next:u64=extended.base+link_start;
+        // This profile requires ascending, disjoint EBR and data extents.
+        if !fat_partition_type(link_kind,true) || next<base+size
+            || next>=end || link_size==0 || link_size>end-next {
+            return fat_empty(NATIVE_FAT_CORRUPT);
+        }
+        ebr=next;
+        index+=1;
+    }
+    return fat_empty(NATIVE_FAT_CORRUPT);
 }
 
 fn fat_live(volume:&NativeFat16,device:&mut NativeVirtioBlock)->bool {

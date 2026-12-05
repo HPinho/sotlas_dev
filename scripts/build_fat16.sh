@@ -24,7 +24,7 @@ echo "FAT16 kernel image: $output/kernel.elf"
 # A volume at LBA 16, with two mirrored FATs, a chained subdirectory and a
 # fragmented file. The kernel discovers all offsets from the BPB and FATs.
 disk="$output/disk.raw"
-truncate -s $((4216 * 512)) "$disk"
+truncate -s $((8436 * 512)) "$disk"
 patch() { dd of="$disk" bs=1 seek="$1" conv=notrunc status=none; }
 u8() { printf '%b' "$(printf '\\%03o' "$(($1 & 255))")"; }
 le16() { u8 "$1"; u8 "$(($1 >> 8))"; }
@@ -37,6 +37,8 @@ mbr_entry() {
 {
     mbr_entry 0 131 1 15
     mbr_entry 128 14 16 4200
+    mbr_entry 0 15 4216 4216
+    mbr_entry 0 5 8432 4
 } | patch 446
 le16 43605 | patch 510
 {
@@ -78,6 +80,25 @@ entry() {
 entry 'SYSTEM  BIN' 32 3 700 | patch $((59 * 512))
 head -c 512 /dev/zero | LC_ALL=C tr '\000' A | patch $((54 * 512))
 head -c 188 /dev/zero | LC_ALL=C tr '\000' B | patch $((60 * 512))
+
+# A two-link EBR chain. The first logical partition is not FAT16.
+{
+    mbr_entry 0 131 1 14
+    mbr_entry 0 15 15 4201
+} | patch $((4216 * 512 + 446))
+le16 43605 | patch $((4216 * 512 + 510))
+mbr_entry 0 6 1 4200 | patch $((4231 * 512 + 446))
+le16 43605 | patch $((4231 * 512 + 510))
+dd if="$disk" bs=512 skip=16 count=4200 status=none |
+    dd of="$disk" bs=512 seek=4232 conv=notrunc status=none
+le32 4232 | patch $((4232 * 512 + 28))
+
+# A separate extended partition with a link back to its own EBR.
+{
+    mbr_entry 0 6 1 1
+    mbr_entry 0 5 0 4
+} | patch $((8432 * 512 + 446))
+le16 43605 | patch $((8432 * 512 + 510))
 cat > "$output/disk-errors.conf" <<'EOF'
 [inject-error]
 event = "read_aio"
@@ -98,6 +119,7 @@ boot() {
     grep -Fxq 'SOTLAS: FAT16 mount, directory and fragmented read OK' "$output/$mode.log"
     grep -Fxq 'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' "$output/$mode.log"
     grep -Fxq 'SOTLAS: FAT16 primary MBR discovery and validation OK' "$output/$mode.log"
+    grep -Fxq 'SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK' "$output/$mode.log"
 }
 boot disable-modern=on
 boot disable-legacy=on

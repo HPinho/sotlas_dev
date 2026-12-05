@@ -19,6 +19,9 @@ that stale mounts and file entries are rejected after device reopen.
 The MBR cases cover an invalid signature or boot flag, overlapping
 partitions, a partition extending past the disk, and empty, non-FAT16
 and invalid slot selections.
+The same disk has a two-entry EBR chain. The kernel skips the non-FAT16
+entry when asked to mount the second entry, reads across a cluster boundary
+in the logical FAT16 volume and rejects a separate cyclic chain.
 
 ## Read files
 
@@ -27,6 +30,14 @@ and invalid slot selections.
   `0x0E`. An empty slot or a different type returns `NATIVE_FAT_NOT_FOUND`.
   The runtime validates the partition table and bounds the FAT16 mount to
   the selected partition.
+- Call `native_fat16_mount_logical` with an open VirtIO handle, the
+  zero-based slot of an MBR extended partition and the zero-based index
+  of an EBR in its chain. Non-FAT16 entries count toward the index.
+  A missing index or a non-FAT16 entry returns `NATIVE_FAT_NOT_FOUND`.
+  The runtime supports extended types `0x05`, `0x0F` and `0x85`, and
+  validates the full chain before mounting. This profile accepts up to
+  128 EBRs in ascending sector order, with disjoint EBR and data extents
+  contained inside the extended partition.
 - Call `native_fat16_mount` with an open VirtIO handle and the volume's
   starting LBA and sector span. The runtime checks the BPB and the
   reserved entries in each FAT before accepting the mount.
@@ -45,7 +56,7 @@ and invalid slot selections.
 Keep the volume unchanged while its entries and cursors are in use. This
 profile uses 512-byte sectors, 1 to 64 sectors per cluster and one or two
 FATs. With two FATs, traversed entries must agree. The driver allocates
-no filesystem heap storage. GPT and logical partitions, FAT12, FAT32,
+no filesystem heap storage. GPT, FAT12, FAT32,
 Unicode long names and filesystem mutation remain outside this profile.
 The on-disk format follows the
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf).

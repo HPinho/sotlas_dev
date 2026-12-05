@@ -45,6 +45,25 @@ fn check_partition_table(disk:&mut NativeVirtioBlock)->bool {
     return native_fat16_mbr_partition(buffer,512,disk.sectors,1).status==NATIVE_FAT_CORRUPT;
 }
 
+fn check_logical_partition(disk:&mut NativeVirtioBlock)->bool {
+    let volume:NativeFat16=native_fat16_mount_logical(disk,2,1);
+    if volume.status!=NATIVE_FAT_OK || volume.base!=4232 || volume.sectors!=4200
+        || native_fat16_mount_logical(disk,2,0).status!=NATIVE_FAT_NOT_FOUND
+        || native_fat16_mount_logical(disk,2,2).status!=NATIVE_FAT_NOT_FOUND
+        || native_fat16_mount_logical(disk,1,0).status!=NATIVE_FAT_NOT_FOUND
+        || native_fat16_mount_logical(disk,3,0).status!=NATIVE_FAT_CORRUPT
+        || native_fat16_mount_logical(disk,2,128).status!=NATIVE_FAT_INVALID {
+        return false;
+    }
+    let boot:NativeFat16Entry=native_fat16_lookup(&volume,disk,0,"BOOT       ",11);
+    if boot.status!=NATIVE_FAT_OK || !boot.directory { return false; }
+    let file:NativeFat16Entry=native_fat16_lookup(&volume,disk,boot.cluster,"SYSTEM  BIN",11);
+    let mut bytes:[u8;2]=0;
+    let output:*mut u8=unsafe{bytes as *mut u8};
+    return native_fat16_read(&volume,disk,&file,511,output,2)==NATIVE_FAT_OK
+        && bytes[0]==65 && bytes[1]==66;
+}
+
 pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_kernel_serial_init() || !native_kernel_interrupts_install()
         || !native_kernel_pages_init(magic,info) || !native_kernel_vm_init()
@@ -59,6 +78,7 @@ pub fn kernel_main(magic:u32,info:u32)->u32 {
         || volume.status!=NATIVE_FAT_OK || volume.fat_copies!=2 || !check_partition_table(&mut disk) {
         return native_kernel_qemu_exit(4);
     }
+    if !check_logical_partition(&mut disk) { return native_kernel_qemu_exit(12); }
     let mut dir:NativeFat16Directory=native_fat16_directory(&volume,&mut disk,0);
     let mut name:[u8;11]=0;
     let name_buffer:*mut u8=unsafe{name as *mut u8};
@@ -108,5 +128,6 @@ pub fn kernel_main(magic:u32,info:u32)->u32 {
     native_kernel_serial_write("SOTLAS: FAT16 mount, directory and fragmented read OK\n",54);
     native_kernel_serial_write("SOTLAS: FAT16 invalid geometry, cycle and mirror rejected\n",58);
     native_kernel_serial_write("SOTLAS: FAT16 primary MBR discovery and validation OK\n",54);
+    native_kernel_serial_write("SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK\n",70);
     return native_kernel_qemu_exit(42);
 }
