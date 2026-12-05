@@ -64,6 +64,28 @@ fn check_logical_partition(disk:&mut NativeVirtioBlock)->bool {
         && bytes[0]==65 && bytes[1]==66;
 }
 
+fn check_gpt(disk:&mut NativeVirtioBlock)->u32 {
+    let mut marker:[u8;512]=0;
+    let scratch:*mut u8=unsafe{marker as *mut u8};
+    if !native_virtio_block_read(disk,34,scratch,512) { return 13; }
+    let volume:NativeFat16=native_fat16_mount_gpt(disk,1);
+    if marker[0]==1 {
+        if volume.status!=NATIVE_FAT_CORRUPT { return 14; }
+        native_kernel_serial_write("SOTLAS: GPT checksum corruption rejected\n",41);
+        return 42;
+    }
+    if volume.status!=NATIVE_FAT_OK || volume.base!=2048 || volume.sectors!=4200
+        || native_fat16_mount_gpt(disk,0).status!=NATIVE_FAT_NOT_FOUND
+        || native_fat16_mount_gpt(disk,128).status!=NATIVE_FAT_INVALID { return 15; }
+    let boot:NativeFat16Entry=native_fat16_lookup(&volume,disk,0,"BOOT       ",11);
+    if boot.status!=NATIVE_FAT_OK || !boot.directory { return 16; }
+    let file:NativeFat16Entry=native_fat16_lookup(&volume,disk,boot.cluster,"SYSTEM  BIN",11);
+    if native_fat16_read(&volume,disk,&file,511,scratch,2)!=NATIVE_FAT_OK
+        || marker[0]!=65 || marker[1]!=66 { return 17; }
+    native_kernel_serial_write("SOTLAS: GPT FAT16 mount and fragmented read OK\n",47);
+    return 42;
+}
+
 pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_kernel_serial_init() || !native_kernel_interrupts_install()
         || !native_kernel_pages_init(magic,info) || !native_kernel_vm_init()
@@ -71,6 +93,17 @@ pub fn kernel_main(magic:u32,info:u32)->u32 {
     let free:usize=native_kernel_pages_free();
     let mut disk:NativeVirtioBlock=native_virtio_block_open_at(NATIVE_VM_BASE);
     if disk.pci==0 || !disk.read_only { return native_kernel_qemu_exit(3); }
+    let mut sector:[u8;512]=0;
+    if !native_virtio_block_read(&mut disk,0,unsafe{sector as *mut u8},512) {
+        return native_kernel_qemu_exit(18);
+    }
+    if sector[450]==238 {
+        let status:u32=check_gpt(&mut disk);
+        if !native_virtio_block_close(&mut disk) || native_kernel_pages_free()!=free {
+            return native_kernel_qemu_exit(19);
+        }
+        return native_kernel_qemu_exit(status);
+    }
     let invalid:NativeFat16=native_fat16_mount(&mut disk,16,4199);
     let no_signature:NativeFat16=native_fat16_mount(&mut disk,15,4200);
     let volume:NativeFat16=native_fat16_mount_mbr(&mut disk,1);

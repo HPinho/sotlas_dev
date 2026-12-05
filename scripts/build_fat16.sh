@@ -29,6 +29,7 @@ patch() { dd of="$disk" bs=1 seek="$1" conv=notrunc status=none; }
 u8() { printf '%b' "$(printf '\\%03o' "$(($1 & 255))")"; }
 le16() { u8 "$1"; u8 "$(($1 >> 8))"; }
 le32() { le16 "$1"; le16 "$(($1 >> 16))"; }
+le64() { le32 "$1"; le32 "$(($1 >> 32))"; }
 mbr_entry() {
     u8 "$1"; u8 0; u8 0; u8 0
     u8 "$2"; u8 0; u8 0; u8 0
@@ -108,18 +109,57 @@ once = "on"
 EOF
 
 boot() {
-    local mode="$1" status=0
+    local mode="$1" image="$2" status=0
+    shift 2
     (cd "$output" && timeout 25s qemu-system-x86_64 -machine pc -accel tcg -cpu qemu64 -m 64M \
         -kernel kernel.elf -no-reboot -display none -serial stdio -monitor none -nic none \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
-        -drive if=none,id=disk,file=blkdebug:disk-errors.conf:disk.raw,format=raw,readonly=on,rerror=report \
+        -drive "if=none,id=disk,file=$image,format=raw,readonly=on,rerror=report" \
         -device "virtio-blk-pci,drive=disk,$mode" > "$mode.log" 2>&1) || status=$?
     cat "$output/$mode.log"
     [[ $status -eq 85 ]] || { echo "FAT16 kernel exit $status, expected 85." >&2; exit 1; }
-    grep -Fxq 'SOTLAS: FAT16 mount, directory and fragmented read OK' "$output/$mode.log"
-    grep -Fxq 'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' "$output/$mode.log"
-    grep -Fxq 'SOTLAS: FAT16 primary MBR discovery and validation OK' "$output/$mode.log"
-    grep -Fxq 'SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK' "$output/$mode.log"
+    for message in "$@"; do grep -Fxq "$message" "$output/$mode.log"; done
 }
-boot disable-modern=on
-boot disable-legacy=on
+for mode in disable-modern=on disable-legacy=on; do
+    boot "$mode" blkdebug:disk-errors.conf:disk.raw \
+        'SOTLAS: FAT16 mount, directory and fragmented read OK' \
+        'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' \
+        'SOTLAS: FAT16 primary MBR discovery and validation OK' \
+        'SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK'
+done
+
+# Generate a GPT disk with protective MBR, primary and backup tables.
+# The CRCs below cover these exact 92-byte headers and 16 KiB entry arrays.
+mbr_disk="$disk"
+disk="$output/gpt.raw"
+truncate -s $((8436 * 512)) "$disk"
+mbr_entry 0 238 1 8435 | patch 446
+le16 43605 | patch 510
+gpt_header() {
+    printf 'EFI PART'
+    le32 65536; le32 92; le32 "$4"; le32 0
+    le64 "$1"; le64 "$2"; le64 34; le64 8402
+    le64 1; le64 0
+    le64 "$3"; le32 128; le32 128; le32 208160039
+}
+gpt_entry() {
+    le64 0x11d2f81fc12a7328; le64 0x3bc93ec9a0004bba
+    le64 2; le64 0; le64 2048; le64 6247
+}
+gpt_header 1 8435 2 1610570043 | patch 512
+gpt_header 8435 1 8403 3261249713 | patch $((8435 * 512))
+gpt_entry | patch $((2 * 512 + 128))
+gpt_entry | patch $((8403 * 512 + 128))
+dd if="$mbr_disk" bs=512 skip=16 count=4200 status=none |
+    dd of="$disk" bs=512 seek=2048 conv=notrunc status=none
+le32 2048 | patch $((2048 * 512 + 28))
+for mode in disable-modern=on disable-legacy=on; do
+    boot "$mode" gpt.raw 'SOTLAS: GPT FAT16 mount and fragmented read OK'
+done
+u8 1 | patch $((34 * 512))
+# Damage a byte in an unused entry, then test a damaged header separately.
+u8 1 | patch $((3 * 512 + 56))
+boot disable-modern=on gpt.raw 'SOTLAS: GPT checksum corruption rejected'
+u8 0 | patch $((3 * 512 + 56))
+u8 0 | patch $((512 + 16))
+boot disable-legacy=on gpt.raw 'SOTLAS: GPT checksum corruption rejected'

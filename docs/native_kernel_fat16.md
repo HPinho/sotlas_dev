@@ -19,9 +19,11 @@ that stale mounts and file entries are rejected after device reopen.
 The MBR cases cover an invalid signature or boot flag, overlapping
 partitions, a partition extending past the disk, and empty, non-FAT16
 and invalid slot selections.
-The same disk has a two-entry EBR chain. The kernel skips the non-FAT16
-entry when asked to mount the second entry, reads across a cluster boundary
-in the logical FAT16 volume and rejects a separate cyclic chain.
+The same disk has a two-entry EBR chain. The kernel reads across a cluster
+boundary in the second logical partition and rejects a separate cyclic chain.
+A second disk exercises GPT mounting and fragmented reads on both transports.
+The test also corrupts the primary header and the entry array separately to
+verify that each checksum is enforced.
 
 ## Read files
 
@@ -38,6 +40,13 @@ in the logical FAT16 volume and rejects a separate cyclic chain.
   validates the full chain before mounting. This profile accepts up to
   128 EBRs in ascending sector order, with disjoint EBR and data extents
   contained inside the extended partition.
+- Call `native_fat16_mount_gpt` with an open VirtIO handle and the zero-based
+  GPT entry index. It accepts EFI System and Microsoft Basic Data entries
+  and verifies the actual FAT16 format within the selected extent. The
+  supported layout is GPT revision 1.0 with 512-byte sectors, a protective
+  MBR and 128 entries of 128 bytes each. The mount verifies the primary
+  header and entry-array CRCs, the usable range and partition overlaps.
+  Recovery from the backup GPT remains outside this profile.
 - Call `native_fat16_mount` with an open VirtIO handle and the volume's
   starting LBA and sector span. The runtime checks the BPB and the
   reserved entries in each FAT before accepting the mount.
@@ -56,7 +65,8 @@ in the logical FAT16 volume and rejects a separate cyclic chain.
 Keep the volume unchanged while its entries and cursors are in use. This
 profile uses 512-byte sectors, 1 to 64 sectors per cluster and one or two
 FATs. With two FATs, traversed entries must agree. The driver allocates
-no filesystem heap storage. GPT, FAT12, FAT32,
+no filesystem heap storage. FAT12, FAT32,
 Unicode long names and filesystem mutation remain outside this profile.
 The on-disk format follows the
 [Microsoft FAT specification](https://www.pcjs.org/documents/papers/microsoft/MS_FAT_OVERVIEW_103-2000-12-06.pdf).
+The GPT layout follows the [UEFI specification](https://uefi.org/specs/UEFI/2.9_A/05_GUID_Partition_Table_Format.html).

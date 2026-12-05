@@ -71,6 +71,27 @@ fn fat_le32(bytes:*const u8,offset:usize)->u32 {
     return fat_le16(bytes,offset)|(fat_le16(bytes,offset+2)<<16);
 }
 
+fn fat_le64(bytes:*const u8,offset:usize)->u64 {
+    return (fat_le32(bytes,offset) as u64)|((fat_le32(bytes,offset+4) as u64)<<32);
+}
+
+fn fat_crc32(bytes:*const u8,length:usize,initial:u32)->u32 {
+    let mut crc:u32=initial;
+    let mut index:usize=0;
+    while index<length {
+        crc=crc^((unsafe{*(bytes+index)}) as u32);
+        let mut bit:u32=0;
+        while bit<8 {
+            let odd:bool=(crc&1)!=0;
+            crc=crc>>1;
+            if odd { crc=crc^0xedb88320; }
+            bit+=1;
+        }
+        index+=1;
+    }
+    return crc;
+}
+
 fn fat_partition(status:u32)->NativeFat16Partition {
     return NativeFat16Partition{status:status,base:0,sectors:0};
 }
@@ -191,6 +212,89 @@ pub fn native_fat16_mount_logical(device:&mut NativeVirtioBlock,slot:u32,
         index+=1;
     }
     return fat_empty(NATIVE_FAT_CORRUPT);
+}
+
+// Revision 1.0 GPT with 512-byte sectors and the standard 16 KiB entry array.
+pub fn native_fat16_mount_gpt(device:&mut NativeVirtioBlock,slot:u32)->NativeFat16 {
+    if device.pci==0 || slot>=128 { return fat_empty(NATIVE_FAT_INVALID); }
+    if device.sectors<68 { return fat_empty(NATIVE_FAT_CORRUPT); }
+    let mut bytes:[u8;512]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    if !native_virtio_block_read(device,0,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    let mut span:u64=device.sectors-1;
+    if span>0xffffffff { span=0xffffffff; }
+    if fat_le16(buffer,510)!=0xaa55 || bytes[446]!=0 || bytes[450]!=238
+        || fat_le32(buffer,454)!=1 || (fat_le32(buffer,458) as u64)!=span {
+        return fat_empty(NATIVE_FAT_CORRUPT);
+    }
+    let mut extra:usize=462;
+    while extra<510 {
+        if bytes[extra]!=0 { return fat_empty(NATIVE_FAT_CORRUPT); }
+        extra+=1;
+    }
+    if !native_virtio_block_read(device,1,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    let first:u64=fat_le64(buffer,40);
+    let last:u64=fat_le64(buffer,48);
+    let entries:u64=fat_le64(buffer,72);
+    let expected:u32=fat_le32(buffer,88);
+    if fat_le64(buffer,0)!=0x5452415020494645 || fat_le32(buffer,8)!=0x10000
+        || fat_le32(buffer,12)!=92 || fat_le32(buffer,20)!=0 || fat_le64(buffer,24)!=1
+        || fat_le64(buffer,32)!=device.sectors-1 || first<34 || last<first
+        || last>=device.sectors-33 || entries<2 || entries>first-32
+        || fat_le32(buffer,80)!=128 || fat_le32(buffer,84)!=128 {
+        return fat_empty(NATIVE_FAT_CORRUPT);
+    }
+    let header_crc:u32=fat_le32(buffer,16);
+    bytes[16]=0;bytes[17]=0;bytes[18]=0;bytes[19]=0;
+    if (fat_crc32(buffer,92,0xffffffff)^0xffffffff)!=header_crc {
+        return fat_empty(NATIVE_FAT_CORRUPT);
+    }
+
+    let mut starts:[u64;128]=0;
+    let mut ends:[u64;128]=0;
+    let mut selected:NativeFat16Partition=fat_partition(NATIVE_FAT_NOT_FOUND);
+    let mut crc:u32=0xffffffff;
+    let mut sector:u32=0;
+    while sector<32 {
+        if !native_virtio_block_read(device,entries+(sector as u64),buffer,512) {
+            return fat_empty(NATIVE_FAT_IO);
+        }
+        crc=fat_crc32(buffer,512,crc);
+        let mut row:u32=0;
+        while row<4 {
+            let index:u32=sector*4+row;
+            let offset:usize=(row as usize)*128;
+            let low:u64=fat_le64(buffer,offset);
+            let high:u64=fat_le64(buffer,offset+8);
+            if low!=0 || high!=0 {
+                let base:u64=fat_le64(buffer,offset+32);
+                let end:u64=fat_le64(buffer,offset+40);
+                if base<first || end<base || end>last
+                    || (fat_le64(buffer,offset+16)==0 && fat_le64(buffer,offset+24)==0) {
+                    return fat_empty(NATIVE_FAT_CORRUPT);
+                }
+                let mut earlier:u32=0;
+                while earlier<index {
+                    if starts[earlier]!=0 && base<=ends[earlier] && starts[earlier]<=end {
+                        return fat_empty(NATIVE_FAT_CORRUPT);
+                    }
+                    earlier+=1;
+                }
+                starts[index]=base;
+                ends[index]=end;
+                // EFI System Partition and Microsoft Basic Data GUIDs, on disk.
+                if index==slot && ((low==0x11d2f81fc12a7328 && high==0x3bc93ec9a0004bba)
+                    || (low==0x4433b9e5ebd0a0a2 && high==0xc79926b7b668c087)) {
+                    selected=NativeFat16Partition{status:NATIVE_FAT_OK,base:base,sectors:end-base+1};
+                }
+            }
+            row+=1;
+        }
+        sector+=1;
+    }
+    if (crc^0xffffffff)!=expected { return fat_empty(NATIVE_FAT_CORRUPT); }
+    if selected.status!=NATIVE_FAT_OK { return fat_empty(selected.status); }
+    return native_fat16_mount(device,selected.base,selected.sectors);
 }
 
 fn fat_live(volume:&NativeFat16,device:&mut NativeVirtioBlock)->bool {
