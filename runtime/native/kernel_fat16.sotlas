@@ -232,22 +232,50 @@ pub fn native_fat16_mount_gpt(device:&mut NativeVirtioBlock,slot:u32)->NativeFat
         if bytes[extra]!=0 { return fat_empty(NATIVE_FAT_CORRUPT); }
         extra+=1;
     }
-    if !native_virtio_block_read(device,1,buffer,512) { return fat_empty(NATIVE_FAT_IO); }
+    let primary:NativeFat16Partition=fat_gpt_copy(device,slot,false,buffer);
+    if primary.status==NATIVE_FAT_OK {
+        return native_fat16_mount(device,primary.base,primary.sectors);
+    }
+    if primary.status==NATIVE_FAT_NOT_FOUND { return fat_empty(primary.status); }
+    let backup:NativeFat16Partition=fat_gpt_copy(device,slot,true,buffer);
+    if backup.status==NATIVE_FAT_OK {
+        return native_fat16_mount(device,backup.base,backup.sectors);
+    }
+    if backup.status==NATIVE_FAT_NOT_FOUND { return fat_empty(backup.status); }
+    if primary.status==NATIVE_FAT_IO || backup.status==NATIVE_FAT_IO {
+        return fat_empty(NATIVE_FAT_IO);
+    }
+    return fat_empty(NATIVE_FAT_CORRUPT);
+}
+
+// Validate each copy independently. Never use offsets from a damaged header
+// to find its peer, or combine one copy's header with the other's entries.
+fn fat_gpt_copy(device:&mut NativeVirtioBlock,slot:u32,backup:bool,buffer:*mut u8)->NativeFat16Partition {
+    let final_lba:u64=device.sectors-1;
+    let mut header:u64=1;
+    let mut alternate:u64=final_lba;
+    if backup { header=final_lba;alternate=1; }
+    if !native_virtio_block_read(device,header,buffer,512) { return fat_partition(NATIVE_FAT_IO); }
     let first:u64=fat_le64(buffer,40);
     let last:u64=fat_le64(buffer,48);
     let entries:u64=fat_le64(buffer,72);
     let expected:u32=fat_le32(buffer,88);
     if fat_le64(buffer,0)!=0x5452415020494645 || fat_le32(buffer,8)!=0x10000
-        || fat_le32(buffer,12)!=92 || fat_le32(buffer,20)!=0 || fat_le64(buffer,24)!=1
-        || fat_le64(buffer,32)!=device.sectors-1 || first<34 || last<first
-        || last>=device.sectors-33 || entries<2 || entries>first-32
+        || fat_le32(buffer,12)!=92 || fat_le32(buffer,20)!=0 || fat_le64(buffer,24)!=header
+        || fat_le64(buffer,32)!=alternate || first<34 || last<first
+        || last>=final_lba-32
         || fat_le32(buffer,80)!=128 || fat_le32(buffer,84)!=128 {
-        return fat_empty(NATIVE_FAT_CORRUPT);
+        return fat_partition(NATIVE_FAT_CORRUPT);
+    }
+    if backup {
+        if entries<=last || entries>final_lba-32 { return fat_partition(NATIVE_FAT_CORRUPT); }
+    } else if entries<2 || entries>first-32 {
+        return fat_partition(NATIVE_FAT_CORRUPT);
     }
     let header_crc:u32=fat_le32(buffer,16);
-    bytes[16]=0;bytes[17]=0;bytes[18]=0;bytes[19]=0;
+    unsafe{*(buffer+16)=0;*(buffer+17)=0;*(buffer+18)=0;*(buffer+19)=0;}
     if (fat_crc32(buffer,92,0xffffffff)^0xffffffff)!=header_crc {
-        return fat_empty(NATIVE_FAT_CORRUPT);
+        return fat_partition(NATIVE_FAT_CORRUPT);
     }
 
     let mut starts:[u64;128]=0;
@@ -257,7 +285,7 @@ pub fn native_fat16_mount_gpt(device:&mut NativeVirtioBlock,slot:u32)->NativeFat
     let mut sector:u32=0;
     while sector<32 {
         if !native_virtio_block_read(device,entries+(sector as u64),buffer,512) {
-            return fat_empty(NATIVE_FAT_IO);
+            return fat_partition(NATIVE_FAT_IO);
         }
         crc=fat_crc32(buffer,512,crc);
         let mut row:u32=0;
@@ -271,12 +299,12 @@ pub fn native_fat16_mount_gpt(device:&mut NativeVirtioBlock,slot:u32)->NativeFat
                 let end:u64=fat_le64(buffer,offset+40);
                 if base<first || end<base || end>last
                     || (fat_le64(buffer,offset+16)==0 && fat_le64(buffer,offset+24)==0) {
-                    return fat_empty(NATIVE_FAT_CORRUPT);
+                    return fat_partition(NATIVE_FAT_CORRUPT);
                 }
                 let mut earlier:u32=0;
                 while earlier<index {
                     if starts[earlier]!=0 && base<=ends[earlier] && starts[earlier]<=end {
-                        return fat_empty(NATIVE_FAT_CORRUPT);
+                        return fat_partition(NATIVE_FAT_CORRUPT);
                     }
                     earlier+=1;
                 }
@@ -292,9 +320,8 @@ pub fn native_fat16_mount_gpt(device:&mut NativeVirtioBlock,slot:u32)->NativeFat
         }
         sector+=1;
     }
-    if (crc^0xffffffff)!=expected { return fat_empty(NATIVE_FAT_CORRUPT); }
-    if selected.status!=NATIVE_FAT_OK { return fat_empty(selected.status); }
-    return native_fat16_mount(device,selected.base,selected.sectors);
+    if (crc^0xffffffff)!=expected { return fat_partition(NATIVE_FAT_CORRUPT); }
+    return selected;
 }
 
 fn fat_live(volume:&NativeFat16,device:&mut NativeVirtioBlock)->bool {

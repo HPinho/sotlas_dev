@@ -71,7 +71,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Native UEFI boot | Build an [EFI application](native_kernel_uefi.md) that loads a separately linked Sotlas kernel, exits boot services and passes the firmware memory map. |
 | Native process foundation | Load [two independent Sotlas ELF programs](native_kernel_processes.md), preempt them through the PIT, handle user calls and resume the surviving task after a page fault. |
 | Native block device driver | Use [VirtIO block storage](native_kernel_virtio.md) over legacy PCI port I/O or modern PCI MMIO. The kernel can select a device, read protected media, write and flush sectors, handle I/O errors and recover from an interrupt timeout. |
-| Native filesystem | Discover FAT16 partitions on MBR and GPT disks, mount [read-only FAT16 volumes](native_kernel_fat16.md), enumerate short names and read byte ranges from fragmented files over either VirtIO transport. |
+| Native filesystem | Discover FAT16 partitions on MBR and GPT disks, recover a damaged or unreadable primary GPT using its backup, and read [FAT16 volumes](native_kernel_fat16.md) over either VirtIO transport. |
 
 See the [ABI](native_embedded_abi.md), [libraries](native_static_libraries.md),
 [targets](native_library_targets.md), [module builds](native_module_builds.md)

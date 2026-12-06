@@ -156,10 +156,26 @@ le32 2048 | patch $((2048 * 512 + 28))
 for mode in disable-modern=on disable-legacy=on; do
     boot "$mode" gpt.raw 'SOTLAS: GPT FAT16 mount and fragmented read OK'
 done
-u8 1 | patch $((34 * 512))
-# Damage a byte in an unused entry, then test a damaged header separately.
+# Force backup recovery first from a CRC failure and then from a read error
+# in the primary header. The filesystem data remains identical.
+u8 2 | patch $((34 * 512))
 u8 1 | patch $((3 * 512 + 56))
-boot disable-modern=on gpt.raw 'SOTLAS: GPT checksum corruption rejected'
+boot disable-modern=on gpt.raw 'SOTLAS: backup GPT mount and fragmented read OK'
 u8 0 | patch $((3 * 512 + 56))
+cat > "$output/gpt-errors.conf" <<'EOF'
+[inject-error]
+event = "read_aio"
+sector = "1"
+errno = "5"
+EOF
+boot disable-legacy=on blkdebug:gpt-errors.conf:gpt.raw 'SOTLAS: backup GPT mount and fragmented read OK'
+
+# An unreadable primary and a damaged backup must surface a device error.
+u8 3 | patch $((34 * 512))
+u8 0 | patch $((8435 * 512 + 16))
+boot disable-legacy=on blkdebug:gpt-errors.conf:gpt.raw 'SOTLAS: GPT read failure reported'
+
+# Skip recovery when the backup also fails its independent checksum.
+u8 1 | patch $((34 * 512))
 u8 0 | patch $((512 + 16))
-boot disable-legacy=on gpt.raw 'SOTLAS: GPT checksum corruption rejected'
+boot disable-modern=on gpt.raw 'SOTLAS: both GPT copies corrupt'

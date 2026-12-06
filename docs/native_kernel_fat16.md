@@ -22,8 +22,9 @@ and invalid slot selections.
 The same disk has a two-entry EBR chain. The kernel reads across a cluster
 boundary in the second logical partition and rejects a separate cyclic chain.
 A second disk exercises GPT mounting and fragmented reads on both transports.
-The test also corrupts the primary header and the entry array separately to
-verify that each checksum is enforced.
+The test recovers from a damaged primary entry array and an injected primary
+header read failure. It also verifies the statuses returned when both copies
+are damaged or when neither can be used and one read failed.
 
 ## Read files
 
@@ -44,9 +45,11 @@ verify that each checksum is enforced.
   GPT entry index. It accepts EFI System and Microsoft Basic Data entries
   and verifies the actual FAT16 format within the selected extent. The
   supported layout is GPT revision 1.0 with 512-byte sectors, a protective
-  MBR and 128 entries of 128 bytes each. The mount verifies the primary
-  header and entry-array CRCs, the usable range and partition overlaps.
-  Recovery from the backup GPT remains outside this profile.
+  MBR and 128 entries of 128 bytes each. The mount verifies header and
+  entry-array CRCs, the usable range and partition overlaps. If the primary
+  copy is corrupt or unreadable, it validates the backup starting at the last
+  disk sector. A valid primary table remains authoritative for empty slots
+  and unsupported partition types. Recovery leaves the disk unchanged.
 - Call `native_fat16_mount` with an open VirtIO handle and the volume's
   starting LBA and sector span. The runtime checks the BPB and the
   reserved entries in each FAT before accepting the mount.
