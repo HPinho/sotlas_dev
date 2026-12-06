@@ -29,12 +29,15 @@ are damaged or when neither can be used and one read failed.
 ## Run a Sotlas executable from disk
 
 With `--run`, the script compiles and links `demo.sotlas` separately from
-the kernel and places its ELF at `/boot/demo.elf` in the GPT disk image.
-The kernel reads the file through VirtIO and FAT16, closes the device and
-passes the bytes to the [native user program loader](native_kernel_processes.md).
-The test checks that an invalid ELF from the same directory is rejected
-without claiming pages. The valid program runs in ring 3, makes a system
-call, exits with status 42 and releases its process pages.
+the kernel and places its ELF at `/boot/task.elf` in the GPT disk image.
+The disk's `/boot/start.cfg` selects that file. It contains one absolute
+ASCII 8.3 path of up to 255 bytes, optionally terminated by LF or CRLF.
+`native_kernel_read_disk_program` resolves the path and copies the file
+into a caller-owned buffer. The kernel closes the device and passes the
+bytes to the [native user program loader](native_kernel_processes.md).
+The valid program runs in ring 3, makes a system call, exits with status
+42 and releases its process pages. The tests also reject multiple paths,
+a missing program, and an invalid ELF that would otherwise fit the buffer.
 
 The example uses the kernel's existing static x86-64 ELF profile and a
 4,080-byte image limit. It boots the kernel separately and loads the user

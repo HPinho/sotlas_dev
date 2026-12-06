@@ -6,6 +6,7 @@ import sotlas::runtime::kernel_vm::*;
 import sotlas::runtime::kernel_virtio_block::*;
 import sotlas::runtime::kernel_fat16::*;
 import sotlas::runtime::kernel_user::*;
+import sotlas::runtime::kernel_disk_boot::*;
 
 static mut disk_process:[u64;7]=0;
 static mut disk_context:[u64;84]=0;
@@ -116,27 +117,29 @@ fn check_paths(volume:&NativeFat16,disk:&mut NativeVirtioBlock)->bool {
         && native_fat16_lookup_path(volume,disk,null,1).status==NATIVE_FAT_INVALID;
 }
 
-fn start_disk_program(volume:&NativeFat16,disk:&mut NativeVirtioBlock,free:usize)->u32 {
-    let image:NativeFat16Entry=native_fat16_lookup_path(volume,disk,"/boot/demo.elf",14);
-    let bad:NativeFat16Entry=native_fat16_lookup_path(volume,disk,"/boot/bad.elf",13);
+fn start_disk_program(volume:&NativeFat16,disk:&mut NativeVirtioBlock,free:usize,scenario:u8)->u32 {
     let mut bytes:[u8;4080]=0;
-    let mut rejected:[u8;120]=0;
     let output:*mut u8=unsafe{bytes as *mut u8};
-    let invalid:*mut u8=unsafe{rejected as *mut u8};
-    if image.size<120 || image.size>4080 || bad.size!=120
-        || native_fat16_read(volume,disk,&image,0,output,image.size)!=NATIVE_FAT_OK
-        || native_fat16_read(volume,disk,&bad,0,invalid,120)!=NATIVE_FAT_OK {
-        return native_kernel_qemu_exit(20);
+    let image:NativeDiskProgram=native_kernel_read_disk_program(volume,disk,output,4080);
+    if scenario==5 || scenario==6 {
+        let mut expected:u32=NATIVE_FAT_INVALID;
+        if scenario==6 { expected=NATIVE_FAT_NOT_FOUND; }
+        if image.status!=expected || image.length!=0 { return 20; }
+        native_kernel_serial_write("SOTLAS: disk boot selection rejected\n",37);
+        return 42;
     }
+    if image.status!=NATIVE_FAT_OK || image.length<120 { return 20; }
     if !native_virtio_block_close(disk) || native_kernel_pages_free()!=free
         || span_of::<NativeUserProcess>()!=56 || !native_user_install() {
         return native_kernel_qemu_exit(21);
     }
     let budget:usize=native_kernel_pages_free();
-    if native_user_load_image(invalid,120).root!=0 || native_kernel_pages_free()!=budget {
-        return native_kernel_qemu_exit(22);
+    let process:NativeUserProcess=native_user_load_image(output,image.length);
+    if scenario==7 {
+        if process.root!=0 || native_kernel_pages_free()!=budget { return native_kernel_qemu_exit(22); }
+        native_kernel_serial_write("SOTLAS: configured invalid ELF rejected\n",40);
+        return native_kernel_qemu_exit(42);
     }
-    let process:NativeUserProcess=native_user_load_image(output,image.size as usize);
     if process.root==0 { return native_kernel_qemu_exit(22); }
     native_user_context_init(unsafe{disk_context as *mut u64},process);
     unsafe{*disk_process_slot()=process;disk_user_budget=budget;disk_user_ready=true;sotlas_x86_int3();}
@@ -149,7 +152,7 @@ fn check_gpt(disk:&mut NativeVirtioBlock,free:usize)->u32 {
     if !native_virtio_block_read(disk,34,scratch,512) { return 13; }
     let scenario:u8=marker[0];
     let volume:NativeFat16=native_fat16_mount_gpt(disk,1);
-    if scenario==4 { return start_disk_program(&volume,disk,free); }
+    if scenario>=4 && scenario<=7 { return start_disk_program(&volume,disk,free,scenario); }
     if scenario==1 {
         if volume.status!=NATIVE_FAT_CORRUPT { return 14; }
         native_kernel_serial_write("SOTLAS: both GPT copies corrupt\n",32);

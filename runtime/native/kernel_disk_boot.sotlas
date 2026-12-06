@@ -1,0 +1,50 @@
+module sotlas::runtime::kernel_disk_boot;
+
+import sotlas::runtime::kernel_fat16::*;
+import sotlas::runtime::kernel_virtio_block::*;
+
+pub struct NativeDiskProgram {
+    pub status:u32;
+    pub length:usize;
+}
+
+fn disk_program_error(status:u32)->NativeDiskProgram {
+    return NativeDiskProgram{status:status,length:0};
+}
+
+// START.CFG contains one absolute ASCII FAT16 short-name path, optionally
+// terminated by LF or CRLF. The caller supplies the executable buffer.
+pub fn native_kernel_read_disk_program(volume:&NativeFat16,disk:&mut NativeVirtioBlock,
+    output:*mut u8,capacity:usize)->NativeDiskProgram {
+    if output==null || capacity==0 { return disk_program_error(NATIVE_FAT_INVALID); }
+    let config:NativeFat16Entry=native_fat16_lookup_path(volume,disk,"/boot/start.cfg",15);
+    if config.status!=NATIVE_FAT_OK { return disk_program_error(config.status); }
+    if config.directory || config.size<2 || config.size>257 {
+        return disk_program_error(NATIVE_FAT_INVALID);
+    }
+    let mut bytes:[u8;257]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let read:u32=native_fat16_read(volume,disk,&config,0,buffer,config.size);
+    if read!=NATIVE_FAT_OK { return disk_program_error(read); }
+    let mut length:usize=config.size as usize;
+    if bytes[length-1]==10 {
+        length-=1;
+        if length!=0 && bytes[length-1]==13 { length-=1; }
+    }
+    if length<2 || length>255 || bytes[0]!=47 {
+        return disk_program_error(NATIVE_FAT_INVALID);
+    }
+    let mut i:usize=1;
+    while i<length {
+        if bytes[i]<33 || bytes[i]>126 { return disk_program_error(NATIVE_FAT_INVALID); }
+        i+=1;
+    }
+    let program:NativeFat16Entry=native_fat16_lookup_path(volume,disk,buffer,length);
+    if program.status!=NATIVE_FAT_OK { return disk_program_error(program.status); }
+    if program.directory || program.size==0 || (program.size as usize)>capacity {
+        return disk_program_error(NATIVE_FAT_INVALID);
+    }
+    let status:u32=native_fat16_read(volume,disk,&program,0,output,program.size);
+    if status!=NATIVE_FAT_OK { return disk_program_error(status); }
+    return NativeDiskProgram{status:NATIVE_FAT_OK,length:program.size as usize};
+}

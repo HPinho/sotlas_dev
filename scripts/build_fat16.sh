@@ -11,7 +11,7 @@ compiler="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 mkdir -p "$2/src/sotlas/runtime"
 output="$(cd "$2" && pwd)"
 cp "$repository/examples/native_kernel_fat16/main.sotlas" "$output/src/"
-for name in pages kernel_x86 kernel_memory kernel_vm kernel_virtio_pci kernel_virtio_block kernel_fat16 kernel_user; do
+for name in pages kernel_x86 kernel_memory kernel_vm kernel_virtio_pci kernel_virtio_block kernel_fat16 kernel_user kernel_disk_boot; do
     cp "$repository/runtime/native/$name.sotlas" "$output/src/sotlas/runtime/"
 done
 environment="$(command -v env)"
@@ -172,7 +172,7 @@ app_size="$(wc -c < "$output/demo.elf")"
 [[ $app_size -ge 120 && $app_size -le 4080 ]]
 app_clusters=$(((app_size + 511) / 512))
 {
-    entry 'DEMO    ELF' 32 14 "$app_size"
+    entry 'TASK    ELF' 32 14 "$app_size"
     entry 'BAD     ELF' 32 13 120
 } | patch $(((2048 + 43) * 512 + 64))
 for fat in 2049 2066; do
@@ -181,16 +181,31 @@ for fat in 2049 2066; do
         for ((i=1; i<app_clusters; i++)); do le16 "$((14+i))"; done
         le16 65535
     } | patch $((fat * 512 + 26))
+    le16 65535 | patch $((fat * 512 + 24))
 done
 dd if="$output/demo.elf" of="$disk" bs=512 seek=$((2048 + 37 + 12)) conv=notrunc status=none
+start_config() {
+    entry 'START   CFG' 32 12 "${#1}" | patch $(((2048 + 43) * 512 + 128))
+    printf '%s' "$1" | patch $(((2048 + 47) * 512))
+}
 
 for mode in disable-modern=on disable-legacy=on; do
     boot "$mode" gpt.raw 'SOTLAS: GPT FAT16 mount and fragmented read OK'
 done
 u8 4 | patch $((34 * 512))
-for mode in disable-modern=on disable-legacy=on; do
-    boot "$mode" gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
-done
+start_config $'/BOOT/TASK.ELF\r\n'
+boot disable-modern=on gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+start_config '/boot/task.elf'
+boot disable-legacy=on gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+u8 5 | patch $((34 * 512))
+start_config $'/boot/task.elf\n/boot/bad.elf\n'
+boot disable-modern=on gpt.raw 'SOTLAS: disk boot selection rejected'
+u8 6 | patch $((34 * 512))
+start_config $'/boot/missing.elf\n'
+boot disable-legacy=on gpt.raw 'SOTLAS: disk boot selection rejected'
+u8 7 | patch $((34 * 512))
+start_config $'/boot/bad.elf\n'
+boot disable-legacy=on gpt.raw 'SOTLAS: configured invalid ELF rejected'
 # Force backup recovery first from a CRC failure and then from a read error
 # in the primary header. The filesystem data remains identical.
 u8 2 | patch $((34 * 512))
