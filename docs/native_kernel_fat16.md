@@ -59,7 +59,15 @@ are damaged or when neither can be used and one read failed.
   into the caller's buffer. Deleted entries, volume labels, long-name
   records and dot entries are skipped.
 - Use `native_fat16_lookup` to find a directory entry by the exact,
-  space-padded 8.3 name stored on disk. Pass a file entry to
+  space-padded 8.3 name stored on disk.
+- Use `native_fat16_lookup_path` for paths such as `/boot/config/dev_v1.ini`.
+  Paths start at the root, can begin with one slash and use ASCII 8.3
+  components. The runtime folds lowercase ASCII to uppercase and resolves
+  each directory in order. The final entry can be a file or directory.
+  The resolver accepts up to 255 bytes and rejects empty components, trailing
+  slashes and dot segments. A missing entry or descent through a regular file
+  returns `NATIVE_FAT_NOT_FOUND`.
+- Pass a file entry to
   `native_fat16_read` with a byte offset, buffer and length inside the file.
   The runtime checks the allocation chain before copying any file data.
   An I/O failure during the data copy can leave an already-read prefix in

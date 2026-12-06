@@ -516,6 +516,78 @@ pub fn native_fat16_lookup(volume:&NativeFat16,device:&mut NativeVirtioBlock,clu
     return fat_entry(NATIVE_FAT_NOT_FOUND);
 }
 
+fn fat_short_char(byte:u8)->u8 {
+    if byte>=97 && byte<=122 { return byte-32; }
+    if (byte>=65 && byte<=90) || (byte>=48 && byte<=57) { return byte; }
+    let punctuation:*const u8="$%'-_@~`!(){}^#&";
+    let mut i:usize=0;
+    while i<16 {
+        if byte==unsafe{*(punctuation+i)} { return byte; }
+        i+=1;
+    }
+    return 0;
+}
+
+fn fat_short_name(path:*const u8,start:usize,end:usize,out:*mut u8)->bool {
+    let mut pad:usize=0;
+    while pad<11 { unsafe{*(out+pad)=32;}pad+=1; }
+    let mut stem:usize=0;
+    let mut extension:usize=0;
+    let mut dot:bool=false;
+    let mut i:usize=start;
+    while i<end {
+        let byte:u8=unsafe{*(path+i)};
+        if byte==46 {
+            if dot || stem==0 { return false; }
+            dot=true;
+        } else {
+            let upper:u8=fat_short_char(byte);
+            if upper==0 { return false; }
+            if dot {
+                if extension==3 { return false; }
+                unsafe{*(out+8+extension)=upper;}
+                extension+=1;
+            } else {
+                if stem==8 { return false; }
+                unsafe{*(out+stem)=upper;}
+                stem+=1;
+            }
+        }
+        i+=1;
+    }
+    return stem!=0 && (!dot || extension!=0);
+}
+
+// Resolve a root-relative ASCII short-name path without allocating memory.
+pub fn native_fat16_lookup_path(volume:&NativeFat16,device:&mut NativeVirtioBlock,
+    path:*const u8,length:usize)->NativeFat16Entry {
+    if !fat_live(volume,device) || path==null || length==0 || length>255 {
+        return fat_entry(NATIVE_FAT_INVALID);
+    }
+    let mut start:usize=0;
+    if unsafe{*path}==47 { start=1; }
+    if start==length { return fat_entry(NATIVE_FAT_INVALID); }
+    let mut name:[u8;11]=0;
+    let out:*mut u8=unsafe{name as *mut u8};
+    let mut cluster:u32=0;
+    while start<length {
+        let mut end:usize=start;
+        while end<length {
+            if unsafe{*(path+end)}==47 { break; }
+            end+=1;
+        }
+        if !fat_short_name(path,start,end,out) || (end<length && end+1==length) {
+            return fat_entry(NATIVE_FAT_INVALID);
+        }
+        let entry:NativeFat16Entry=native_fat16_lookup(volume,device,cluster,out,11);
+        if entry.status!=NATIVE_FAT_OK || end==length { return entry; }
+        if !entry.directory { return fat_entry(NATIVE_FAT_NOT_FOUND); }
+        cluster=entry.cluster;
+        start=end+1;
+    }
+    return fat_entry(NATIVE_FAT_INVALID);
+}
+
 pub fn native_fat16_read(volume:&NativeFat16,device:&mut NativeVirtioBlock,file:&NativeFat16Entry,
     offset:u32,output:*mut u8,length:u32)->u32 {
     if !fat_live(volume,device) || file.status!=NATIVE_FAT_OK || file.directory

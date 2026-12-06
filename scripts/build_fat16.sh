@@ -56,7 +56,7 @@ for fat in 17 34; do
         le16 65528; le16 65535
         le16 8; le16 9; le16 0; le16 5
         if [[ $fat -eq 17 ]]; then le16 65535; else le16 65527; fi
-        le16 0; le16 65535; le16 65535; le16 65535
+        le16 0; le16 65535; le16 65535; le16 65535; le16 65535
     } | patch $((fat * 512))
 done
 entry() {
@@ -78,7 +78,15 @@ entry() {
     entry '..         ' 16 0 0
     for ((index=2; index<16; index++)); do entry $'\345          ' 0 0 0; done
 } | patch $((53 * 512))
-entry 'SYSTEM  BIN' 32 3 700 | patch $((59 * 512))
+{
+    entry 'SYSTEM  BIN' 32 3 700
+    entry 'CONFIG     ' 16 11 0
+} | patch $((59 * 512))
+{
+    entry '.          ' 16 11 0
+    entry '..         ' 16 2 0
+    entry 'DEV_V1  INI' 32 0 0
+} | patch $((62 * 512))
 head -c 512 /dev/zero | LC_ALL=C tr '\000' A | patch $((54 * 512))
 head -c 188 /dev/zero | LC_ALL=C tr '\000' B | patch $((60 * 512))
 
@@ -125,7 +133,8 @@ for mode in disable-modern=on disable-legacy=on; do
         'SOTLAS: FAT16 mount, directory and fragmented read OK' \
         'SOTLAS: FAT16 invalid geometry, cycle and mirror rejected' \
         'SOTLAS: FAT16 primary MBR discovery and validation OK' \
-        'SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK'
+        'SOTLAS: FAT16 logical partition discovery and cyclic EBR rejection OK' \
+        'SOTLAS: FAT16 short-name paths OK'
 done
 
 # Generate a GPT disk with protective MBR, primary and backup tables.
