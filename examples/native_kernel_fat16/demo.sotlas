@@ -1,0 +1,10 @@
+module examples::fat16_user_demo;
+
+@extern(C) fn sotlas_x86_user_call(number:u32,value:u32)->i64;
+
+pub fn user_main()->u32 {
+    let values:[u32;3]=[4,6,9];
+    let report:u32=values[0]+values[1]+values[2];
+    if unsafe{sotlas_x86_user_call(0,report)}!=0 { return 1; }
+    return report+23;
+}

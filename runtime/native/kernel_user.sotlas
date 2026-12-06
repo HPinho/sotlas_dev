@@ -4,9 +4,6 @@ import sotlas::runtime::kernel_x86::*;
 import sotlas::runtime::pages::*;
 
 @extern(C) fn sotlas_x86_user_tables(descriptor:*const u8)->i64;
-@extern(C) fn sotlas_x86_read_cr3()->i64;
-@extern(C) fn sotlas_x86_load_cr3(address:usize)->i64;
-@extern(C) fn sotlas_x86_enable_page_protection()->i64;
 
 pub const USER_CODE:usize=1073741824;
 pub const USER_DATA:usize=1073745920;
@@ -112,7 +109,7 @@ fn user_image_word(address:usize,offset:usize)->u64 {
     return unsafe{*((address+offset) as *const u64)};
 }
 
-// The caller supplies a readable boot module. Validate the complete load
+// The caller supplies a readable ELF image. Validate the complete load
 // plan before claiming any pages. The single ELF segment must fit before
 // the kernel-supplied exit trampoline at the end of the RX page.
 pub fn native_user_load_image(image:*const u8,length:usize)->NativeUserProcess {

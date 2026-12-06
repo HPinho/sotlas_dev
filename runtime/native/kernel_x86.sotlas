@@ -12,6 +12,9 @@ module sotlas::runtime::kernel_x86;
 @extern(C) pub fn sotlas_x86_int3()->i64;
 @extern(C) pub fn sotlas_x86_load_ds(selector:u16)->i64;
 @extern(C) pub fn sotlas_x86_wait_irq()->i64;
+@extern(C) pub fn sotlas_x86_read_cr3()->i64;
+@extern(C) pub fn sotlas_x86_load_cr3(address:usize)->i64;
+@extern(C) pub fn sotlas_x86_enable_page_protection()->i64;
 
 static mut native_irq_ready:bool=false;
 static mut native_timer_running:bool=false;

@@ -11,7 +11,7 @@ compiler="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 mkdir -p "$2/src/sotlas/runtime"
 output="$(cd "$2" && pwd)"
 cp "$repository/examples/native_kernel_fat16/main.sotlas" "$output/src/"
-for name in pages kernel_x86 kernel_memory kernel_vm kernel_virtio_pci kernel_virtio_block kernel_fat16; do
+for name in pages kernel_x86 kernel_memory kernel_vm kernel_virtio_pci kernel_virtio_block kernel_fat16 kernel_user; do
     cp "$repository/runtime/native/$name.sotlas" "$output/src/sotlas/runtime/"
 done
 environment="$(command -v env)"
@@ -20,6 +20,9 @@ native --build-obj "$output/kernel.o" "$output/src" "$output/src/main.sotlas"
 native --link-kernel "$output/kernel.o" "$output/kernel.elf" kernel_main
 echo "FAT16 kernel image: $output/kernel.elf"
 [[ $# -eq 3 ]] || exit 0
+cp "$repository/examples/native_kernel_fat16/demo.sotlas" "$output/src/"
+native --build-obj "$output/demo.o" "$output/src" "$output/src/demo.sotlas"
+native --link-user "$output/demo.o" "$output/demo.elf"
 
 # A volume at LBA 16, with two mirrored FATs, a chained subdirectory and a
 # fragmented file. The kernel discovers all offsets from the BPB and FATs.
@@ -162,8 +165,31 @@ gpt_entry | patch $((8403 * 512 + 128))
 dd if="$mbr_disk" bs=512 skip=16 count=4200 status=none |
     dd of="$disk" bs=512 seek=2048 conv=notrunc status=none
 le32 2048 | patch $((2048 * 512 + 28))
+
+# Install both files in BOOT, in the second cluster of that directory.
+# The bad image has a valid FAT chain but an invalid ELF header.
+app_size="$(wc -c < "$output/demo.elf")"
+[[ $app_size -ge 120 && $app_size -le 4080 ]]
+app_clusters=$(((app_size + 511) / 512))
+{
+    entry 'DEMO    ELF' 32 14 "$app_size"
+    entry 'BAD     ELF' 32 13 120
+} | patch $(((2048 + 43) * 512 + 64))
+for fat in 2049 2066; do
+    {
+        le16 65535
+        for ((i=1; i<app_clusters; i++)); do le16 "$((14+i))"; done
+        le16 65535
+    } | patch $((fat * 512 + 26))
+done
+dd if="$output/demo.elf" of="$disk" bs=512 seek=$((2048 + 37 + 12)) conv=notrunc status=none
+
 for mode in disable-modern=on disable-legacy=on; do
     boot "$mode" gpt.raw 'SOTLAS: GPT FAT16 mount and fragmented read OK'
+done
+u8 4 | patch $((34 * 512))
+for mode in disable-modern=on disable-legacy=on; do
+    boot "$mode" gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
 done
 # Force backup recovery first from a CRC failure and then from a read error
 # in the primary header. The filesystem data remains identical.

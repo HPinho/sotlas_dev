@@ -28,6 +28,7 @@ foreach ($kernelProfile in @('boot','interrupts','memory','heap','collections','
 }
 foreach ($name in @('loader.sotlas','kernel.sotlas','README.md')) {Copy-Sdk "examples/native_uefi_boot/$name"}
 foreach ($name in @('faulting.sotlas','survivor.sotlas')) {Copy-Sdk "examples/native_kernel_processes/$name"}
+Copy-Sdk 'examples/native_kernel_fat16/demo.sotlas'
 Copy-Sdk 'tests/native/kernel_sdk/bad_abi.sotlas';Copy-Sdk 'tests/native/kernel_sdk/hosted.sotlas'
 Copy-Sdk 'examples/calculator/src/calculator/main.sotlas'
 foreach ($name in @('linux','windows','darwin')) {Copy-Sdk "examples/calculator/platform/$name.sotlas"}

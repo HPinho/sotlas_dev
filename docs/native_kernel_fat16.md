@@ -26,6 +26,20 @@ The test recovers from a damaged primary entry array and an injected primary
 header read failure. It also verifies the statuses returned when both copies
 are damaged or when neither can be used and one read failed.
 
+## Run a Sotlas executable from disk
+
+With `--run`, the script compiles and links `demo.sotlas` separately from
+the kernel and places its ELF at `/boot/demo.elf` in the GPT disk image.
+The kernel reads the file through VirtIO and FAT16, closes the device and
+passes the bytes to the [native user program loader](native_kernel_processes.md).
+The test checks that an invalid ELF from the same directory is rejected
+without claiming pages. The valid program runs in ring 3, makes a system
+call, exits with status 42 and releases its process pages.
+
+The example uses the kernel's existing static x86-64 ELF profile and a
+4,080-byte image limit. It boots the kernel separately and loads the user
+program from the disk image during kernel execution.
+
 ## Read files
 
 - Call `native_fat16_mount_mbr` with an open VirtIO handle and a zero-based
