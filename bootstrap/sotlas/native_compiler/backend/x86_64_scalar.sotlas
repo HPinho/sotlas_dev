@@ -4294,6 +4294,17 @@ pub fn link_elf64_executable_symbol(
     output_length: *mut usize,
     published_name:*const u8,published_length:usize,published_address:*mut u64
 ) -> bool {
+    return link_elf64_image_layout(object_data,object_offsets,object_lengths,object_count,
+        entry_name,entry_name_length,entry_arguments,entry_argument_count,base_address,freestanding,
+        output,capacity,output_length,published_name,published_length,published_address,false);
+}
+
+fn link_elf64_image_layout(
+    object_data:*const u8,object_offsets:*const usize,object_lengths:*const usize,object_count:u32,
+    entry_name:*const u8,entry_name_length:usize,entry_arguments:*const u32,entry_argument_count:u32,
+    base_address:u64,freestanding:bool,output:*mut u8,capacity:usize,output_length:*mut usize,
+    published_name:*const u8,published_length:usize,published_address:*mut u64,user_storage:bool
+)->bool {
     if output_length == null { return false; }
     unsafe { *output_length = 0; }
     if object_data == null || object_offsets == null || object_lengths == null || output == null
@@ -4394,7 +4405,8 @@ pub fn link_elf64_executable_symbol(
         object_index = object_index + 1;
     }
 
-    let code_offset: usize = 120;
+    let mut code_offset: usize = 120;
+    if user_storage { code_offset=176; }
     let mut shim_size: usize = 0;
     if !freestanding {
         shim_size = 16;
@@ -4410,8 +4422,14 @@ pub fn link_elf64_executable_symbol(
         }
     }
     let mut cursor: usize = code_offset + shim_size;
+    let mut rx_size:usize=0;
     let mut pass: u32 = 0;
     while pass < 4 {
+        if user_storage && pass==2 {
+            rx_size=cursor;
+            if rx_size>4080 { return false; }
+            cursor=4096;
+        }
         object_index = 0;
         while object_index < object_count {
             let object: *const u8 = unsafe { object_data + *(object_offsets + object_index) };
@@ -4447,6 +4465,10 @@ pub fn link_elf64_executable_symbol(
     }
     let memory_size: usize = cursor;
     let mut file_size: usize = code_offset + shim_size;
+    if user_storage {
+        if memory_size<=4096 || memory_size>8192 || capacity<4096 { return false; }
+        file_size=4096;
+    }
     let mut index: usize = 0;
     while index < capacity && index < memory_size {
         unsafe { *(output + index) = 0; }
@@ -4751,6 +4773,26 @@ pub fn link_elf64_executable_symbol(
     }
     let mut elf_entry_address: u64 = base_address + code_offset as u64;
     if freestanding { elf_entry_address = entry_address; }
+    let mut segment_count:u16=1;
+    let mut segment_flags:u32=7;
+    let mut first_file:usize=file_size;
+    let mut first_memory:usize=memory_size;
+    if user_storage {
+        if elf_entry_address<base_address+176 || elf_entry_address>=base_address+rx_size as u64 {
+            return false;
+        }
+        segment_count=2;
+        segment_flags=5;
+        first_file=rx_size;
+        first_memory=rx_size;
+        if !put_u32(output,capacity,120,1) || !put_u32(output,capacity,124,6)
+            || !put_u64(output,capacity,128,4096)
+            || !put_u64(output,capacity,136,base_address+4096)
+            || !put_u64(output,capacity,144,base_address+4096)
+            || !put_u64(output,capacity,152,(file_size-4096) as u64)
+            || !put_u64(output,capacity,160,(memory_size-4096) as u64)
+            || !put_u64(output,capacity,168,4096) { return false; }
+    }
     if !put_u8(output, capacity, 0, 127) || !put_u8(output, capacity, 1, 69)
         || !put_u8(output, capacity, 2, 76) || !put_u8(output, capacity, 3, 70)
         || !put_u8(output, capacity, 4, 2) || !put_u8(output, capacity, 5, 1)
@@ -4759,13 +4801,13 @@ pub fn link_elf64_executable_symbol(
         || !put_u64(output, capacity, 24, elf_entry_address)
         || !put_u64(output, capacity, 32, 64)
         || !put_u16(output, capacity, 52, 64) || !put_u16(output, capacity, 54, 56)
-        || !put_u16(output, capacity, 56, 1)
-        || !put_u32(output, capacity, 64, 1) || !put_u32(output, capacity, 68, 7)
+        || !put_u16(output, capacity, 56, segment_count)
+        || !put_u32(output, capacity, 64, 1) || !put_u32(output, capacity, 68, segment_flags)
         || !put_u64(output, capacity, 72, 0)
         || !put_u64(output, capacity, 80, base_address)
         || !put_u64(output, capacity, 88, base_address)
-        || !put_u64(output, capacity, 96, file_size as u64)
-        || !put_u64(output, capacity, 104, memory_size as u64)
+        || !put_u64(output, capacity, 96, first_file as u64)
+        || !put_u64(output, capacity, 104, first_memory as u64)
         || !put_u64(output, capacity, 112, 4096) {
         return false;
     }
@@ -5507,8 +5549,8 @@ pub fn link_pe64_objects(
     return true;
 }
 
-// A userspace image has one RX segment, no dynamic loader and no writable
-// static storage. The kernel supplies writable data and a stack separately.
+// The user profile separates code from static storage and reserves room
+// for the kernel's exit trampoline at the end of the executable page.
 pub fn link_elf64_user_image(object:*const u8,length:usize,output:*mut u8,
     capacity:usize,written:*mut usize)->bool {
     if written==null { return false; }
@@ -5520,18 +5562,26 @@ pub fn link_elf64_user_image(object:*const u8,length:usize,output:*mut u8,
     let headers:usize=get_u64(object,length,40) as usize;
     let sections:usize=get_u16(object,length,60) as usize;
     let mut index:usize=1;
+    let mut user_storage:bool=false;
     while index<sections {
         let section:usize=headers+index*64;
-        if (get_u64(object,length,section+8)&3)==3 && get_u64(object,length,section+32)!=0 { return false; }
+        let section_flags:u64=get_u64(object,length,section+8);
+        if (section_flags&2)!=0 && get_u64(object,length,section+32)!=0 {
+            if (section_flags&1)!=0 {
+                if (section_flags&4)!=0 { return false; }
+                user_storage=true;
+            } else if get_u32(object,length,section+4)==8 { return false; }
+        }
         index+=1;
     }
     let mut offset:usize=0;
     let mut object_length:usize=length;
     let mut image_length:usize=0;
-    if !link_elf64_executable(object,unsafe{(&offset) as *const usize},unsafe{(&object_length) as *const usize},
-        1,"user_main",9,null,0,1073741824,true,output,capacity,unsafe{(&mut image_length) as *mut usize}) { return false; }
-    if image_length>4080 || get_u64(output,image_length,104)!=image_length as u64
-        || !put_u32(output,capacity,68,5) { return false; }
+    if !link_elf64_image_layout(object,unsafe{(&offset) as *const usize},unsafe{(&object_length) as *const usize},
+        1,"user_main",9,null,0,1073741824,true,output,capacity,unsafe{(&mut image_length) as *mut usize},
+        null,0,null,user_storage) { return false; }
+    if !user_storage && (image_length>4080 || get_u64(output,image_length,104)!=image_length as u64
+        || !put_u32(output,capacity,68,5)) { return false; }
     unsafe{*written=image_length;}
     return true;
 }

@@ -169,7 +169,7 @@ le32 2048 | patch $((2048 * 512 + 28))
 # Install both files in BOOT, in the second cluster of that directory.
 # The bad image has a valid FAT chain but an invalid ELF header.
 app_size="$(wc -c < "$output/demo.elf")"
-[[ $app_size -ge 120 && $app_size -le 4080 ]]
+[[ $app_size -gt 4096 && $app_size -le 8192 ]]
 app_clusters=$(((app_size + 511) / 512))
 {
     entry 'TASK    ELF' 32 14 "$app_size"

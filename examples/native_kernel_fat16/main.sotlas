@@ -10,6 +10,7 @@ import sotlas::runtime::kernel_disk_boot::*;
 
 static mut disk_process:[u64;7]=0;
 static mut disk_context:[u64;84]=0;
+static mut disk_image:[u8;8192]=0;
 static mut disk_user_ready:bool=false;
 static mut disk_user_reported:bool=false;
 static mut disk_user_budget:usize=0;
@@ -118,9 +119,8 @@ fn check_paths(volume:&NativeFat16,disk:&mut NativeVirtioBlock)->bool {
 }
 
 fn start_disk_program(volume:&NativeFat16,disk:&mut NativeVirtioBlock,free:usize,scenario:u8)->u32 {
-    let mut bytes:[u8;4080]=0;
-    let output:*mut u8=unsafe{bytes as *mut u8};
-    let image:NativeDiskProgram=native_kernel_read_disk_program(volume,disk,output,4080);
+    let output:*mut u8=unsafe{disk_image as *mut u8};
+    let image:NativeDiskProgram=native_kernel_read_disk_program(volume,disk,output,NATIVE_USER_IMAGE_MAX);
     if scenario==5 || scenario==6 {
         let mut expected:u32=NATIVE_FAT_INVALID;
         if scenario==6 { expected=NATIVE_FAT_NOT_FOUND; }
@@ -134,12 +134,32 @@ fn start_disk_program(volume:&NativeFat16,disk:&mut NativeVirtioBlock,free:usize
         return native_kernel_qemu_exit(21);
     }
     let budget:usize=native_kernel_pages_free();
-    let process:NativeUserProcess=native_user_load_image(output,image.length);
     if scenario==7 {
+        let process:NativeUserProcess=native_user_load_image(output,image.length);
         if process.root!=0 || native_kernel_pages_free()!=budget { return native_kernel_qemu_exit(22); }
         native_kernel_serial_write("SOTLAS: configured invalid ELF rejected\n",40);
         return native_kernel_qemu_exit(42);
     }
+    // Probe the same on-disk image with an executable data segment, an
+    // oversized memory extent and an entry point inside writable data.
+    if image.length<=4096 || unsafe{disk_image[56]}!=2 || unsafe{disk_image[124]}!=6 {
+        return native_kernel_qemu_exit(22);
+    }
+    unsafe{disk_image[124]=7;}
+    if native_user_load_image(output,image.length).root!=0 { return native_kernel_qemu_exit(22); }
+    unsafe{disk_image[124]=6;}
+    let memory_high:u8=unsafe{disk_image[161]};
+    unsafe{disk_image[161]=17;}
+    if native_user_load_image(output,image.length).root!=0 { return native_kernel_qemu_exit(22); }
+    unsafe{disk_image[161]=memory_high;}
+    let entry_low:u8=unsafe{disk_image[24]};
+    let entry_high:u8=unsafe{disk_image[25]};
+    unsafe{disk_image[24]=0;disk_image[25]=16;}
+    if native_user_load_image(output,image.length).root!=0 || native_kernel_pages_free()!=budget {
+        return native_kernel_qemu_exit(22);
+    }
+    unsafe{disk_image[24]=entry_low;disk_image[25]=entry_high;}
+    let process:NativeUserProcess=native_user_load_image(output,image.length);
     if process.root==0 { return native_kernel_qemu_exit(22); }
     native_user_context_init(unsafe{disk_context as *mut u64},process);
     unsafe{*disk_process_slot()=process;disk_user_budget=budget;disk_user_ready=true;sotlas_x86_int3();}

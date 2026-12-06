@@ -8,6 +8,7 @@ import sotlas::runtime::pages::*;
 pub const USER_CODE:usize=1073741824;
 pub const USER_DATA:usize=1073745920;
 pub const USER_STACK_TOP:usize=1073758208;
+pub const NATIVE_USER_IMAGE_MAX:usize=8192;
 pub const USER_CS:u64=35;
 pub const USER_SS:u64=27;
 pub const USER_RAX:usize=14;
@@ -110,25 +111,44 @@ fn user_image_word(address:usize,offset:usize)->u64 {
 }
 
 // The caller supplies a readable ELF image. Validate the complete load
-// plan before claiming any pages. The single ELF segment must fit before
-// the kernel-supplied exit trampoline at the end of the RX page.
+// plan before claiming pages. The RX segment leaves space for the exit
+// trampoline. The optional RW segment uses the zeroed user data page.
 pub fn native_user_load_image(image:*const u8,length:usize)->NativeUserProcess {
     let address:usize=unsafe{image as usize};
-    if image==null || length<120 || length>4080
+    if image==null || length<120 || length>NATIVE_USER_IMAGE_MAX
         || address>18446744073709551615-length { return user_empty_process(); }
     let sizes:u64=user_image_word(address,48);
     let base:u64=USER_CODE as u64;
     let entry:u64=user_image_word(address,24);
+    let segments:u64=user_image_word(address,56)&0xffff;
+    let code_size:u64=user_image_word(address,96);
+    let mut header_size:u64=120;
+    if segments==2 { header_size=176; }
     if user_image_word(address,0)!=0x0001_0102_464c_457f
         || user_image_word(address,16)!=0x0000_0001_003e_0002
         || user_image_word(address,32)!=64 || ((sizes>>32)&0xffff)!=64
-        || sizes>>48!=56 || (user_image_word(address,56)&0xffff)!=1
+        || sizes>>48!=56 || (segments!=1 && segments!=2)
         || user_image_word(address,64)!=0x0000_0005_0000_0001
         || user_image_word(address,72)!=0 || user_image_word(address,80)!=base
-        || user_image_word(address,88)!=base || user_image_word(address,96)!=length as u64
-        || user_image_word(address,104)!=length as u64 || user_image_word(address,112)!=4096
-        || entry<base+120 || entry>=base+length as u64 { return user_empty_process(); }
-    let mut process:NativeUserProcess=native_user_create(image,length);
+        || user_image_word(address,88)!=base || code_size>(length as u64) || code_size>4080
+        || user_image_word(address,104)!=code_size || user_image_word(address,112)!=4096
+        || entry<base+header_size || entry>=base+code_size { return user_empty_process(); }
+    let mut initialized:usize=0;
+    if segments==1 {
+        if code_size!=(length as u64) { return user_empty_process(); }
+    } else {
+        if length<4096 { return user_empty_process(); }
+        let data:u64=USER_DATA as u64;
+        let file_size:u64=user_image_word(address,152);
+        let memory_size:u64=user_image_word(address,160);
+        if user_image_word(address,120)!=0x0000_0006_0000_0001
+            || user_image_word(address,128)!=4096 || user_image_word(address,136)!=data
+            || user_image_word(address,144)!=data || file_size!=((length-4096) as u64)
+            || memory_size==0 || memory_size>4096 || file_size>memory_size
+            || user_image_word(address,168)!=4096 { return user_empty_process(); }
+        initialized=file_size as usize;
+    }
+    let mut process:NativeUserProcess=native_user_create(image,code_size as usize);
     if process.root==0 { return process; }
     // MOV EDI,EAX; MOV EAX,1; INT 0x80; UD2 if the exit call returns.
     let trampoline:*const u8="\x89\xc7\xb8\x01\x00\x00\x00\xcd\x80\x0f\x0b";
@@ -137,6 +157,9 @@ pub fn native_user_load_image(image:*const u8,length:usize)->NativeUserProcess {
     let stack_slot:usize=process.root+28664;
     let mut cursor:usize=0;
     unsafe {
+        let data:*mut u8=process.data as *mut u8;
+        while cursor<initialized { *(data+cursor)=*(image+4096+cursor);cursor+=1; }
+        cursor=0;
         while cursor<11 { *(code+cursor)=*(trampoline+cursor);cursor+=1; }
         *(stack_slot as *mut u64)=(USER_CODE+4080) as u64;
     }

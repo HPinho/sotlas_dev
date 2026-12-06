@@ -1423,7 +1423,7 @@ fn driver_user_operation(argc:u64,argv:*const *const u8)->u32 {
     if length==-2 { return fail(2); } if length<0 { return fail(3); }
     let image:*mut u8=unsafe{driver_image_bytes as *mut u8};
     let mut size:usize=0;
-    if !link_elf64_user_image(object,length as usize,image,4096,unsafe{(&mut size) as *mut usize}) { return fail(9); }
+    if !link_elf64_user_image(object,length as usize,image,8192,unsafe{(&mut size) as *mut usize}) { return fail(9); }
     return driver_write_artifact(output,image,size,false);
 }
 

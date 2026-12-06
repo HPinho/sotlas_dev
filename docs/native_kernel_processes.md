@@ -43,13 +43,20 @@ sotlas-native --build-obj program.o source-root source-root/program.sotlas
 sotlas-native --link-user program.o program.elf
 ```
 
-The linker emits a single read/execute ELF64 segment at virtual address
-`0x40000000`. The whole ELF fits before the last 16 bytes of one page.
-It checks the entry signature and rejects hosted syscalls and writable
-static sections. The runtime validates the incoming ELF header, segment
-count, exact permissions, file and memory sizes, and entry bounds before
-allocating. The boot gate includes a truncated image and verifies that
-rejecting it leaves the page allocator unchanged.
+The linker emits an ELF64 read/execute segment at virtual address
+`0x40000000`. It reserves the last 16 bytes of that page for the exit
+trampoline. Programs with writable statics get a second segment at
+`0x40001000`, with at most 4 KiB of initialized data and zero-filled
+storage combined. The data page is writable and non-executable. Program
+images with both segments are at most 8 KiB on disk.
+
+The linker checks the entry signature and rejects hosted syscalls and
+writable executable sections. The loader accepts both the original
+single-segment profile and the new two-segment profile. It validates the
+incoming header, permissions, offsets, file and memory sizes, and entry
+bounds before allocating. Boot tests reject truncated images, executable
+data segments, oversized data and entry points in data without consuming
+process pages.
 
 Native applications can declare the typed `sotlas_x86_user_call(u32,u32)->i64`
 intrinsic and invoke it inside `unsafe`. The object carries the bare-object
@@ -77,6 +84,5 @@ storage. The vector and error code remain on the current interrupt
 stack. The example owns the scheduling policy and the trap dispatch.
 
 This single-CPU profile uses two fixed scheduling slots and a bounded ELF
-loader. A general syscall ABI, multipage images with writable segments,
-loading from a mounted filesystem, SMP and integration with the UEFI
+loader. A general syscall ABI, additional ELF pages, SMP and integration with the UEFI
 kernel entry remain separate milestones.

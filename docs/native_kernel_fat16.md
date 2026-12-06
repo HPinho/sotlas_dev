@@ -39,9 +39,9 @@ The valid program runs in ring 3, makes a system call, exits with status
 42 and releases its process pages. The tests also reject multiple paths,
 a missing program, and an invalid ELF that would otherwise fit the buffer.
 
-The example uses the kernel's existing static x86-64 ELF profile and a
-4,080-byte image limit. It boots the kernel separately and loads the user
-program from the disk image during kernel execution.
+The example uses a static x86-64 ELF with two segments and an 8 KiB image
+limit. The program reads initialized static data, checks zero-filled storage
+and writes to both before exit. The file spans multiple FAT clusters.
 
 ## Read files
 
