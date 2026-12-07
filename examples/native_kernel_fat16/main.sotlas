@@ -20,6 +20,20 @@ fn disk_process_slot()->*mut NativeUserProcess {
     return unsafe{(words as usize) as *mut NativeUserProcess};
 }
 
+fn disk_console_write(process:NativeUserProcess,request:u64)->i64 {
+    if request>0xffffffff { return -1; }
+    let mut words:[u32;2]=0;
+    let header:*mut u8=unsafe{((words as *mut u32) as usize) as *mut u8};
+    if !native_user_copy_from(process,request as usize,header,8) { return -1; }
+    let count:usize=words[1] as usize;
+    if count==0 || count>96 { return -1; }
+    let mut bytes:[u8;96]=0;
+    let output:*mut u8=unsafe{bytes as *mut u8};
+    if !native_user_copy_from(process,words[0] as usize,output,count) { return -1; }
+    if !native_kernel_serial_write(output,count) { return -1; }
+    return count as i64;
+}
+
 pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     if native_kernel_timer_interrupt(vector,error) || native_virtio_block_interrupt(vector,error) { return 0; }
     if unsafe{disk_user_ready} && frame!=null && error==0 {
@@ -33,6 +47,11 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             let regs:*mut u64=native_user_gprs(frame);
             let operation:u64=unsafe{*(regs+USER_RAX)};
             let value:u64=unsafe{*(regs+USER_RDI)};
+            if operation==2 {
+                let result:i64=disk_console_write(process,value);
+                unsafe{*(regs+USER_RAX)=result as u64;}
+                return 0;
+            }
             if operation==0 && value==19 && !unsafe{disk_user_reported} {
                 unsafe{disk_user_reported=true;*(regs+USER_RAX)=0;}
                 return 0;

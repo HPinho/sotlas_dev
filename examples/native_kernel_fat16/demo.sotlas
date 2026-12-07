@@ -5,8 +5,27 @@ module examples::fat16_user_demo;
 static mut initial:u32=19;
 static mut total:u32=0;
 
+fn write_console()->bool {
+    let message:*const u8="Hello from Sotlas user mode\n";
+    let mut request:[u32;2]=0;
+    let address:u32=unsafe{((request as *mut u32) as usize) as u32};
+    let start:u32=unsafe{(message as usize) as u32};
+    request[0]=start;
+    request[1]=97;
+    if unsafe{sotlas_x86_user_call(2,address)}!=-1 { return false; }
+    if unsafe{sotlas_x86_user_call(2,1073750016)}!=-1 { return false; }
+    if unsafe{sotlas_x86_user_call(2,1073758204)}!=-1 { return false; }
+    request[0]=1073750015;
+    request[1]=2;
+    if unsafe{sotlas_x86_user_call(2,address)}!=-1 { return false; }
+    request[0]=start;
+    request[1]=28;
+    return unsafe{sotlas_x86_user_call(2,address)}==28;
+}
+
 pub fn user_main()->u32 {
     if unsafe{total}!=0 { return 2; }
+    if !write_console() { return 3; }
     let report:u32=unsafe{initial};
     if unsafe{sotlas_x86_user_call(0,report)}!=0 { return 1; }
     unsafe {

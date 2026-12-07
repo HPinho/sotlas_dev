@@ -43,6 +43,15 @@ The example uses a static x86-64 ELF with two segments and an 8 KiB image
 limit. The program reads initialized static data, checks zero-filled storage
 and writes to both before exit. The file spans multiple FAT clusters.
 
+The example exposes a serial console write as user call 2. The argument
+points to two little-endian `u32` values in user memory, the message address
+and its length. A successful call returns the number of bytes written.
+Invalid requests and serial errors return `-1`. Each request accepts 1 to
+96 bytes. The kernel copies the descriptor and payload into local storage
+before sending bytes to the console. QEMU checks a visible message from the
+disk program and rejects requests in the guard page, ranges crossing a page
+boundary, and oversized messages.
+
 ## Read files
 
 - Call `native_fat16_mount_mbr` with an open VirtIO handle and a zero-based

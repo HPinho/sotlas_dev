@@ -189,6 +189,37 @@ pub fn native_user_release(process:NativeUserProcess)->bool {
     return native_kernel_pages_release(process.span);
 }
 
+// Copy from one mapped user page through its supervisor-only physical alias.
+// The caller supplies a kernel-owned destination of at least length bytes
+// and holds the process live for the entire copy.
+pub fn native_user_copy_from(process:NativeUserProcess,address:usize,
+    output:*mut u8,length:usize)->bool {
+    if output==null || length==0 || length>4096 || !user_process_live(process) { return false; }
+    let mut base:usize=0;
+    let mut physical:usize=0;
+    if address>=USER_CODE && address<USER_DATA {
+        base=USER_CODE;
+        physical=process.root+16384;
+    } else if address>=USER_DATA && address<USER_DATA+4096 {
+        base=USER_DATA;
+        physical=process.data;
+    } else if address>=USER_STACK_TOP-4096 && address<USER_STACK_TOP {
+        base=USER_STACK_TOP-4096;
+        physical=process.root+24576;
+    } else {
+        return false;
+    }
+    let offset:usize=address-base;
+    if length>4096-offset { return false; }
+    let source:*const u8=unsafe{(physical+offset) as *const u8};
+    let mut i:usize=0;
+    while i<length {
+        unsafe{*(output+i)=*(source+i);}
+        i+=1;
+    }
+    return true;
+}
+
 // Context layout mirrors the native IRQ bridge: 15 GPRs, the five-word
 // IRETQ frame, and 512 bytes of x87/SSE state. Vector and error stay on the
 // current interrupt stack and are consumed by that bridge.

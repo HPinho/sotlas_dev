@@ -194,9 +194,9 @@ for mode in disable-modern=on disable-legacy=on; do
 done
 u8 4 | patch $((34 * 512))
 start_config $'/BOOT/TASK.ELF\r\n'
-boot disable-modern=on gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+boot disable-modern=on gpt.raw 'Hello from Sotlas user mode' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
 start_config '/boot/task.elf'
-boot disable-legacy=on gpt.raw 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+boot disable-legacy=on gpt.raw 'Hello from Sotlas user mode' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
 u8 5 | patch $((34 * 512))
 start_config $'/boot/task.elf\n/boot/bad.elf\n'
 boot disable-modern=on gpt.raw 'SOTLAS: disk boot selection rejected'
