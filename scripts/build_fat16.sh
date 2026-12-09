@@ -119,14 +119,27 @@ errno = "5"
 once = "on"
 EOF
 
+console_input() {
+    if [[ ${interactive_console:-0} != 1 ]]; then return 0; fi
+    local log="$1"
+    for ((attempt=0; attempt<1000; attempt++)); do
+        if grep -Fxq 'Hello from Sotlas user mode' "$log"; then
+            printf 'ok\n'
+            return 0
+        fi
+        sleep 0.02
+    done
+}
+
 boot() {
     local mode="$1" image="$2" status=0
     shift 2
+    : > "$output/$mode.log"
     (cd "$output" && timeout 25s qemu-system-x86_64 -machine pc -accel tcg -cpu qemu64 -m 64M \
         -kernel kernel.elf -no-reboot -display none -serial stdio -monitor none -nic none \
         -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
         -drive "if=none,id=disk,file=$image,format=raw,readonly=on,rerror=report" \
-        -device "virtio-blk-pci,drive=disk,$mode" > "$mode.log" 2>&1) || status=$?
+        -device "virtio-blk-pci,drive=disk,$mode" < <(console_input "$mode.log") > "$mode.log" 2>&1) || status=$?
     cat "$output/$mode.log"
     [[ $status -eq 85 ]] || { echo "FAT16 kernel exit $status, expected 85." >&2; exit 1; }
     for message in "$@"; do grep -Fxq "$message" "$output/$mode.log"; done
@@ -194,9 +207,9 @@ for mode in disable-modern=on disable-legacy=on; do
 done
 u8 4 | patch $((34 * 512))
 start_config $'/BOOT/TASK.ELF\r\n'
-boot disable-modern=on gpt.raw 'Hello from Sotlas user mode' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+interactive_console=1 boot disable-modern=on gpt.raw 'Hello from Sotlas user mode' 'ok' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
 start_config '/boot/task.elf'
-boot disable-legacy=on gpt.raw 'Hello from Sotlas user mode' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
+interactive_console=1 boot disable-legacy=on gpt.raw 'Hello from Sotlas user mode' 'ok' 'SOTLAS: disk ELF ran in ring 3 and pages were reclaimed'
 u8 5 | patch $((34 * 512))
 start_config $'/boot/task.elf\n/boot/bad.elf\n'
 boot disable-modern=on gpt.raw 'SOTLAS: disk boot selection rejected'

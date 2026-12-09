@@ -76,10 +76,11 @@ same allocation path and sets the initial entry from the validated ELF.
 Treat the descriptor as a unique
 allocator claim. Switching requires a live descriptor with interrupts
 disabled on the supervisor stack. Release requires a different active root.
-`native_user_copy_from` copies a byte range from one mapped user page to
-a kernel-owned buffer. It checks the process claim and page bounds before
-copying. The caller holds the process live and supplies a destination with
-enough space. The FAT16 boot example uses this primitive for console output.
+`native_user_copy_from` and `native_user_copy_to` transfer bytes between a
+kernel-owned buffer and one mapped user page. Both check the process claim
+and page bounds. The latter accepts only writable data and stack pages.
+The caller holds the process live and supplies enough kernel buffer space.
+The FAT16 boot example uses these primitives for bidirectional serial I/O.
 
 The native interrupt bridge saves 15 general registers, the five IRETQ
 words and a 512-byte FXSAVE image. The context helpers copy these

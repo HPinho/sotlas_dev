@@ -135,6 +135,19 @@ pub fn native_kernel_serial_write(data:*const u8,length:usize)->bool {
     return true;
 }
 
+// Read only bytes already queued by the UART. The caller owns the buffer.
+pub fn native_kernel_serial_read(data:*mut u8,capacity:usize)->usize {
+    if data==null { return 0; }
+    let mut count:usize=0;
+    unsafe {
+        while count<capacity && (sotlas_x86_in8(1021)&1)!=0 {
+            *(data+count)=sotlas_x86_in8(1016) as u8;
+            count+=1;
+        }
+    }
+    return count;
+}
+
 // The info pointer comes from the trusted Multiboot handoff, in mapped low RAM.
 pub fn native_kernel_boot_memory_kib(magic:u32,info:u32)->u32 {
     if magic!=732803074 || info==0 || info%4!=0 || info>1073741812 { return 0; }

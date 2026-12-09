@@ -43,14 +43,19 @@ The example uses a static x86-64 ELF with two segments and an 8 KiB image
 limit. The program reads initialized static data, checks zero-filled storage
 and writes to both before exit. The file spans multiple FAT clusters.
 
-The example exposes a serial console write as user call 2. The argument
-points to two little-endian `u32` values in user memory, the message address
-and its length. A successful call returns the number of bytes written.
-Invalid requests and serial errors return `-1`. Each request accepts 1 to
-96 bytes. The kernel copies the descriptor and payload into local storage
-before sending bytes to the console. QEMU checks a visible message from the
-disk program and rejects requests in the guard page, ranges crossing a page
-boundary, and oversized messages.
+The example exposes serial console write as user call 2 and nonblocking
+read as call 3. Each argument points to two little-endian `u32` values in
+user memory, the buffer address and its length. The accepted range is 1 to
+96 bytes within a single mapped page. Write returns the bytes sent or
+`-1` on error. Read returns the bytes received, zero when the UART has no
+bytes ready, or `-1` for an invalid request. Read destinations must be in
+the writable data or stack page. The kernel checks the full requested
+range before it consumes any serial input.
+
+QEMU sends `ok` followed by LF after the user program prints its greeting.
+The program reads and echoes the input, then exits with status 42. The test
+also rejects oversized requests, ranges crossing a page boundary, addresses
+in the guard page, and read destinations in the executable page.
 
 ## Read files
 
