@@ -5,7 +5,12 @@ pub fn user_main()->u32 {
     let box:*mut u32=unsafe{1073745920 as *mut u32};
     unsafe{*box=17;}
     if unsafe{sotlas_x86_user_call(0,17)}!=0 { return 90; }
-    unsafe{while *(box+1)==0 { }}
+    let start:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
+    unsafe{while *(box+1)==0 {
+        if sotlas_x86_user_call(4,0)!=0 { return 92; }
+    }}
+    if start<0 || unsafe{sotlas_x86_user_call(5,0)}<=start { return 93; }
     // This address belongs to the supervisor-only identity map.
     let protected:*const u32=unsafe{1048576 as *const u32};
     return unsafe{*protected};

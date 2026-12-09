@@ -8,6 +8,7 @@ static mut tasks:[u64;14]=0;
 static mut contexts:[u64;168]=0;
 static mut timer_ticks:[u32;2]=0;
 static mut reports:[u32;2]=0;
+static mut yielded:[bool;2]=0;
 static mut active_task:usize=2;
 static mut page_budget:usize=0;
 static mut faulted:bool=false;
@@ -53,6 +54,17 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     let expected:u64=17+25*(active as u64);
     if vector==128 && error==0 {
         let operation:u64=unsafe{*(registers+USER_RAX)};
+        if operation==4 && value==0 {
+            unsafe{*(registers+USER_RAX)=0;}
+            if unsafe{faulted} { return 0; }
+            unsafe{yielded[active]=true;}
+            native_user_context_save(context_at(active),frame);
+            return choose(1-active,frame);
+        }
+        if operation==5 && value==0 {
+            unsafe{*(registers+USER_RAX)=native_kernel_timer_read();}
+            return 0;
+        }
         if value!=expected || (unsafe{*mailbox(active,0)} as u64)!=expected { return native_kernel_qemu_exit(4); }
         if operation==0 && unsafe{reports[active]}==0 {
             unsafe{reports[active]=1;*(registers+USER_RAX)=0;}
@@ -62,12 +74,13 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             && unsafe{reports[0]}==1 && unsafe{reports[1]}==1
             && unsafe{timer_ticks[0]}>0 && unsafe{timer_ticks[1]}>0 {
             native_user_restore_kernel();
-            if !native_user_release(unsafe{*process_at(0)}) || !native_user_release(unsafe{*process_at(1)})
+            if !native_user_release(unsafe{*process_at(1)})
                 || native_kernel_pages_free()!=unsafe{page_budget} { return native_kernel_qemu_exit(5); }
             native_kernel_serial_write("SOTLAS: ring3 calls and timer switching OK\n",43);
             native_kernel_serial_write("SOTLAS: kernel page fault isolated and both tasks reclaimed\n",60);
             if unsafe{loaded_apps} {
                 native_kernel_serial_write("SOTLAS: independently linked user programs OK\n",46);
+                native_kernel_serial_write("SOTLAS: user yield and kernel clock OK\n",39);
             }
             return native_kernel_qemu_exit(42);
         }
@@ -75,8 +88,9 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     if vector==32 && error==0 && native_kernel_timer_interrupt(vector,error) {
         unsafe{timer_ticks[active]+=1;}
         if unsafe{faulted} { return 0; }
+        let observed:bool=!unsafe{loaded_apps} || (unsafe{yielded[0]} && unsafe{yielded[1]});
         if unsafe{reports[0]}==1 && unsafe{reports[1]}==1
-            && unsafe{timer_ticks[0]}>0 && unsafe{timer_ticks[1]}>0 {
+            && unsafe{timer_ticks[0]}>0 && unsafe{timer_ticks[1]}>0 && observed {
             unsafe{*mailbox(0,4)=1;}
         }
         native_user_context_save(context_at(active),frame);
@@ -84,8 +98,17 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     }
     if vector==14 && active==0 && !unsafe{faulted} && error==5 && (value==17 || unsafe{loaded_apps})
         && unsafe{sotlas_x86_read_cr2()}==1048576 {
-        unsafe{faulted=true;*mailbox(1,4)=1;}
-        return choose(1,frame);
+        let dead:NativeUserProcess=unsafe{*process_at(0)};
+        let before:usize=native_kernel_pages_free();
+        let switched:u32=choose(1,frame);
+        if switched!=0 { return switched; }
+        if !native_user_release(dead) || native_kernel_pages_free()!=before+dead.span.count {
+            return native_kernel_qemu_exit(12);
+        }
+        let empty:NativeUserProcess=native_user_load_image(null,0);
+        unsafe{*process_at(0)=empty;faulted=true;*mailbox(1,4)=1;}
+        native_kernel_serial_write("SOTLAS: failed process reclaimed before survivor resumed\n",57);
+        return 0;
     }
     return native_kernel_qemu_exit(6);
 }

@@ -27,12 +27,19 @@ independently compiled and linked Sotlas programs delivered as Multiboot
 modules. In both runs, tasks enter ring 3 and invoke
 `INT 0x80`. The example uses RAX for a call number, RDI for an
 argument and RAX for the return value. It implements a mailbox report
-and task exit. The timer must preempt both tasks before a test workload
-attempts a supervisor-page read. The kernel observes the user-mode
-page fault, stops scheduling that task and resumes the other. Distinct
-mailbox data at the same virtual address and preserved stack, GPR and
-XMM values are checked in the guest. The kernel switches back to its
-original root before returning both task allocations to the page pool.
+and task exit. Call 4 with argument zero yields to the other runnable
+task and returns zero when execution resumes. It returns immediately when
+only one task remains. Call 5 with argument zero returns the monotonic PIT
+tick count since timer start. The two independently linked programs check
+that they can yield and that the clock advances.
+
+The timer must preempt both tasks before a test workload attempts a
+supervisor-page read. On the resulting user-mode page fault, the kernel
+switches to the survivor's address space, reclaims the failed task's
+pages and then resumes the survivor. The final exit switches back to the
+original kernel root before returning the remaining process allocation.
+Distinct mailbox data at the same virtual address and preserved stack,
+GPR and XMM values are checked in the guest.
 
 ## Build an independent user program
 

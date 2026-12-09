@@ -140,8 +140,11 @@ if [[ -n "$qemu" ]]; then
     if [[ $processes == true ]]; then
         grep -Fxq 'SOTLAS: ring3 calls and timer switching OK' "$output/serial.log"
         grep -Fxq 'SOTLAS: kernel page fault isolated and both tasks reclaimed' "$output/serial.log"
+        grep -Fxq 'SOTLAS: failed process reclaimed before survivor resumed' "$output/serial.log"
         boot_kernel user-programs.log -initrd faulting.elf,survivor.elf,truncated.elf
         grep -Fxq 'SOTLAS: independently linked user programs OK' "$output/user-programs.log"
+        grep -Fxq 'SOTLAS: user yield and kernel clock OK' "$output/user-programs.log"
+        grep -Fxq 'SOTLAS: failed process reclaimed before survivor resumed' "$output/user-programs.log"
         echo 'Kernel processes verified: separate user roots, preemption, INT 0x80, fault isolation and page reclamation.'
     elif [[ $foundation == true ]]; then
         grep -Fxq 'SOTLAS: foundation initramfs and VM OK' "$output/serial.log"

@@ -69,7 +69,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Native atomic operations | Load, store, exchange, add, subtract and compare-and-swap on aligned 32-bit and 64-bit words with the [native atomic primitives](native_atomic_access.md). |
 | Native resource acquisition | Attach a consuming function, associated function or receiver method to a lexical [`using` binding](native_scoped_resources.md#compiler-managed-acquisitions). |
 | Native UEFI boot | Build an [EFI application](native_kernel_uefi.md) that loads a separately linked Sotlas kernel, exits boot services and passes the firmware memory map. |
-| Native process foundation | Load [two independent Sotlas ELF programs](native_kernel_processes.md), preempt them through the PIT, handle user calls and resume the surviving task after a page fault. |
+| Native process foundation | Load [two independent Sotlas ELF programs](native_kernel_processes.md), switch on PIT interrupts or voluntary yields, expose the PIT clock, and reclaim a faulted task before resuming its peer. |
 | Native block device driver | Use [VirtIO block storage](native_kernel_virtio.md) over legacy PCI port I/O or modern PCI MMIO. The kernel can select a device, read protected media, write and flush sectors, handle I/O errors and recover from an interrupt timeout. |
 | Native filesystem | Discover FAT16 partitions on MBR and GPT disks, recover from a damaged primary GPT, resolve [FAT16 short-name paths](native_kernel_fat16.md), and read fragmented files over either VirtIO transport. |
 | Disk-backed user programs | Select a Sotlas ELF with `/boot/start.cfg` on [FAT16](native_kernel_fat16.md), run it in ring 3 with writable statics and checked serial input and output, and reclaim its process pages on exit. |

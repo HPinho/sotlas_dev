@@ -11,6 +11,12 @@ pub fn user_main()->u32 {
     let answer:u32=result(24);
     unsafe{*box=answer;}
     if unsafe{sotlas_x86_user_call(0,answer)}!=0 { return 91; }
-    unsafe{while *(box+1)==0 { }}
+    let start:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
+    unsafe{while *(box+1)==0 {
+        if sotlas_x86_user_call(4,0)!=0 { return 92; }
+    }}
+    if start<0 || unsafe{sotlas_x86_user_call(5,0)}<=start { return 93; }
+    if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 94; }
     return answer;
 }
