@@ -6,21 +6,19 @@ fn result(initial:u32)->u32 {
     return initial+values[0]+values[1]+values[2];
 }
 
-fn receive_word()->i64 {
-    let mut word:i64=unsafe{sotlas_x86_user_call(8,0)};
-    while word==-1 {
-        if unsafe{sotlas_x86_user_call(4,0)}!=0 { return -2; }
-        word=unsafe{sotlas_x86_user_call(8,0)};
-    }
-    return word;
-}
-
 pub fn user_main()->u32 {
     let box:*mut u32=unsafe{1073745920 as *mut u32};
     let answer:u32=result(24);
     unsafe{*box=answer;}
     if unsafe{sotlas_x86_user_call(0,answer)}!=0 { return 91; }
-    if receive_word()!=0 || receive_word()!=4294967295
+    if unsafe{sotlas_x86_user_call(9,1000)}!=0
+        || unsafe{sotlas_x86_user_call(9,1000)}!=4294967295 { return 97; }
+    if unsafe{sotlas_x86_user_call(9,0)}!=-3 || unsafe{sotlas_x86_user_call(9,10001)}!=-3 {
+        return 99;
+    }
+    let wait_start:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(9,3)}!=-1
+        || unsafe{sotlas_x86_user_call(5,0)}-wait_start<3
         || unsafe{sotlas_x86_user_call(7,answer)}!=0 { return 97; }
     let start:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
@@ -36,6 +34,7 @@ pub fn user_main()->u32 {
     if start<0 || unsafe{sotlas_x86_user_call(5,0)}<=start { return 93; }
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 94; }
     if unsafe{sotlas_x86_user_call(7,answer)}!=-1 { return 98; }
+    if unsafe{sotlas_x86_user_call(9,1000)}!=-2 { return 98; }
     let alone:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(6,3)}!=0 || unsafe{sotlas_x86_user_call(5,0)}-alone<3 { return 95; }
     return answer;

@@ -16,6 +16,9 @@ static mut idle_periods:u32=0;
 static mut messages:[u32;8]=0;
 static mut message_head:[usize;2]=0;
 static mut message_count:[usize;2]=0;
+static mut waiting_message:[bool;2]=0;
+static mut message_wakes:u32=0;
+static mut message_timeouts:u32=0;
 static mut active_task:usize=2;
 static mut page_budget:usize=0;
 static mut faulted:bool=false;
@@ -49,9 +52,24 @@ fn mailbox(index:usize,offset:usize)->*mut u32 {
 
 // Each task owns a four-word receive queue. Calls run with interrupts
 // disabled, so publishing a word and updating its queue are one operation.
+fn finish_message_wait(slot:usize,result:i64)->void {
+    let context:*mut u64=context_at(slot);
+    unsafe{*(context+USER_RAX)=result as u64;waiting_message[slot]=false;sleep_ticks[slot]=0;}
+}
+
 fn message_send(slot:usize,word:u32)->i64 {
     let count:usize=unsafe{message_count[slot]};
     if count==4 || (slot==0 && unsafe{faulted}) { return -1; }
+    if unsafe{waiting_message[slot]} {
+        let now:u64=native_kernel_timer_read();
+        if now-unsafe{sleep_start[slot]}<(unsafe{sleep_ticks[slot]} as u64) {
+            finish_message_wait(slot,word as i64);
+            unsafe{message_wakes+=1;}
+            return 0;
+        }
+        finish_message_wait(slot,-1);
+        unsafe{message_timeouts+=1;}
+    }
     let tail:usize=(unsafe{message_head[slot]}+count)%4;
     unsafe{messages[slot*4+tail]=word;message_count[slot]=count+1;}
     return 0;
@@ -79,7 +97,18 @@ fn task_ready(index:usize,now:u64)->bool {
     if index==0 && unsafe{faulted} { return false; }
     let duration:u32=unsafe{sleep_ticks[index]};
     if duration==0 { return true; }
-    if now-unsafe{sleep_start[index]}<(duration as u64) { return false; }
+    let due:bool=now-unsafe{sleep_start[index]}>=(duration as u64);
+    if unsafe{waiting_message[index]} {
+        if index==1 && unsafe{faulted} {
+            finish_message_wait(index,-2);
+            return true;
+        }
+        if !due { return false; }
+        finish_message_wait(index,-1);
+        unsafe{message_timeouts+=1;}
+        return true;
+    }
+    if !due { return false; }
     unsafe{sleep_ticks[index]=0;}
     return true;
 }
@@ -152,6 +181,25 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             unsafe{*(registers+USER_RAX)=result as u64;}
             return 0;
         }
+        if operation==9 {
+            if value==0 || value>10000 {
+                unsafe{*(registers+USER_RAX)=(-3 as i64) as u64;}
+                return 0;
+            }
+            let queued:i64=message_receive(active);
+            if queued>=0 {
+                unsafe{*(registers+USER_RAX)=queued as u64;}
+                return 0;
+            }
+            if unsafe{faulted} {
+                unsafe{*(registers+USER_RAX)=(-2 as i64) as u64;}
+                return 0;
+            }
+            let now:u64=native_kernel_timer_read();
+            unsafe{sleep_start[active]=now;sleep_ticks[active]=value as u32;waiting_message[active]=true;}
+            native_user_context_save(context_at(active),frame);
+            return wait_for_task(active,frame);
+        }
         if value!=expected || (unsafe{*mailbox(active,0)} as u64)!=expected { return native_kernel_qemu_exit(4); }
         if operation==0 && unsafe{reports[active]}==0 {
             unsafe{reports[active]=1;*(registers+USER_RAX)=0;}
@@ -167,10 +215,14 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             native_kernel_serial_write("SOTLAS: kernel page fault isolated and both tasks reclaimed\n",60);
             if unsafe{loaded_apps} {
                 if unsafe{idle_periods}<2 { return native_kernel_qemu_exit(14); }
+                if unsafe{message_wakes}==0 || unsafe{message_timeouts}==0 {
+                    return native_kernel_qemu_exit(15);
+                }
                 native_kernel_serial_write("SOTLAS: independently linked user programs OK\n",46);
                 native_kernel_serial_write("SOTLAS: user yield and kernel clock OK\n",39);
                 native_kernel_serial_write("SOTLAS: timer sleep and idle wake OK\n",37);
                 native_kernel_serial_write("SOTLAS: process messages and FIFO verified\n",43);
+                native_kernel_serial_write("SOTLAS: timed message receive verified\n",39);
             }
             return native_kernel_qemu_exit(42);
         }

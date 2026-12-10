@@ -47,6 +47,13 @@ words. Calls are nonblocking and pass words through kernel-owned storage.
 The boot gate checks bidirectional delivery, FIFO order and wraparound,
 queue isolation, backpressure and rejection of sends to a faulted task.
 
+Call 9 receives with a deadline of 1 to 10,000 ticks. A queued word is
+returned immediately. With an empty queue and a live peer, the task waits
+until delivery or its deadline. The return values are the received word,
+`-1` for timeout, `-2` for a terminated peer and `-3` for an invalid
+duration. Send completes a pending receive directly when the deadline
+has yet to expire. The kernel can idle while both tasks wait.
+
 The timer must preempt both tasks before a test workload attempts a
 supervisor-page read. On the resulting user-mode page fault, the kernel
 switches to the survivor's address space, reclaims the failed task's

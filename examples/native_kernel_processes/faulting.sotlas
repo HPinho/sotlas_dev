@@ -8,11 +8,7 @@ pub fn user_main()->u32 {
     if unsafe{sotlas_x86_user_call(8,0)}!=-1
         || unsafe{sotlas_x86_user_call(7,0)}!=0
         || unsafe{sotlas_x86_user_call(7,4294967295)}!=0 { return 97; }
-    let mut reply:i64=unsafe{sotlas_x86_user_call(8,0)};
-    while reply==-1 {
-        if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
-        reply=unsafe{sotlas_x86_user_call(8,0)};
-    }
+    let reply:i64=unsafe{sotlas_x86_user_call(9,1000)};
     if reply!=42 || unsafe{sotlas_x86_user_call(8,0)}!=-1 { return 97; }
     let start:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
