@@ -32,6 +32,12 @@ task and returns zero when execution resumes. It returns immediately when
 only one task remains. Call 5 with argument zero returns the monotonic PIT
 tick count since timer start. The two independently linked programs check
 that they can yield and that the clock advances.
+Call 6 puts the caller to sleep for 1 to 10,000 PIT ticks. It returns
+zero when the task resumes or `-1` for a duration outside that range.
+The scheduler skips sleeping tasks. If every remaining task is asleep,
+the kernel waits for PIT interrupts until a deadline expires. The boot
+test checks overlapping sleeps, idle wakeup with a single remaining task
+and elapsed ticks after each call.
 
 The timer must preempt both tasks before a test workload attempts a
 supervisor-page read. On the resulting user-mode page fault, the kernel

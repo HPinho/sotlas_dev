@@ -7,6 +7,9 @@ pub fn user_main()->u32 {
     if unsafe{sotlas_x86_user_call(0,17)}!=0 { return 90; }
     let start:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
+    let before_sleep:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(6,128)}!=0
+        || unsafe{sotlas_x86_user_call(5,0)}-before_sleep<128 { return 95; }
     unsafe{while *(box+1)==0 {
         if sotlas_x86_user_call(4,0)!=0 { return 92; }
     }}

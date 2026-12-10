@@ -13,10 +13,18 @@ pub fn user_main()->u32 {
     if unsafe{sotlas_x86_user_call(0,answer)}!=0 { return 91; }
     let start:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
+    if unsafe{sotlas_x86_user_call(6,0)}!=-1 || unsafe{sotlas_x86_user_call(6,10001)}!=-1 {
+        return 96;
+    }
+    let before_sleep:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(6,16)}!=0
+        || unsafe{sotlas_x86_user_call(5,0)}-before_sleep<16 { return 95; }
     unsafe{while *(box+1)==0 {
         if sotlas_x86_user_call(4,0)!=0 { return 92; }
     }}
     if start<0 || unsafe{sotlas_x86_user_call(5,0)}<=start { return 93; }
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 94; }
+    let alone:i64=unsafe{sotlas_x86_user_call(5,0)};
+    if unsafe{sotlas_x86_user_call(6,3)}!=0 || unsafe{sotlas_x86_user_call(5,0)}-alone<3 { return 95; }
     return answer;
 }

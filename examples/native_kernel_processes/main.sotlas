@@ -9,6 +9,10 @@ static mut contexts:[u64;168]=0;
 static mut timer_ticks:[u32;2]=0;
 static mut reports:[u32;2]=0;
 static mut yielded:[bool;2]=0;
+static mut sleep_start:[u64;2]=0;
+static mut sleep_ticks:[u32;2]=0;
+static mut idle_wait:bool=false;
+static mut idle_periods:u32=0;
 static mut active_task:usize=2;
 static mut page_budget:usize=0;
 static mut faulted:bool=false;
@@ -40,10 +44,40 @@ fn mailbox(index:usize,offset:usize)->*mut u32 {
     return unsafe{(process.data+offset) as *mut u32};
 }
 
+fn task_ready(index:usize,now:u64)->bool {
+    if index==0 && unsafe{faulted} { return false; }
+    let duration:u32=unsafe{sleep_ticks[index]};
+    if duration==0 { return true; }
+    if now-unsafe{sleep_start[index]}<(duration as u64) { return false; }
+    unsafe{sleep_ticks[index]=0;}
+    return true;
+}
+
+fn wait_for_task(active:usize,frame:*mut u64)->u32 {
+    let mut now:u64=native_kernel_timer_read();
+    if task_ready(1-active,now) { return choose(1-active,frame); }
+    unsafe{idle_wait=true;idle_periods+=1;}
+    while true {
+        if native_kernel_timer_wait(1)==0 { return native_kernel_qemu_exit(13); }
+        now=native_kernel_timer_read();
+        if task_ready(1-active,now) {
+            unsafe{idle_wait=false;}
+            return choose(1-active,frame);
+        }
+        if task_ready(active,now) {
+            unsafe{idle_wait=false;}
+            return choose(active,frame);
+        }
+    }
+    return native_kernel_qemu_exit(13);
+}
+
 pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
     if frame==null { return native_kernel_qemu_exit(2); }
     let active:usize=unsafe{active_task};
     if vector==3 && active==2 && unsafe{*(frame+1)}==8 { return choose(0,frame); }
+    if unsafe{idle_wait} && unsafe{*(frame+1)}==8
+        && native_kernel_timer_interrupt(vector,error) { return 0; }
     let stack:u64=unsafe{*(frame+3)};
     if active>1 || unsafe{*(frame+1)}!=USER_CS || unsafe{*(frame+4)}!=USER_SS
         || stack<(USER_STACK_TOP-4096) as u64 || stack>USER_STACK_TOP as u64 {
@@ -56,7 +90,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
         let operation:u64=unsafe{*(registers+USER_RAX)};
         if operation==4 && value==0 {
             unsafe{*(registers+USER_RAX)=0;}
-            if unsafe{faulted} { return 0; }
+            if !task_ready(1-active,native_kernel_timer_read()) { return 0; }
             unsafe{yielded[active]=true;}
             native_user_context_save(context_at(active),frame);
             return choose(1-active,frame);
@@ -64,6 +98,16 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
         if operation==5 && value==0 {
             unsafe{*(registers+USER_RAX)=native_kernel_timer_read();}
             return 0;
+        }
+        if operation==6 {
+            if value==0 || value>10000 {
+                unsafe{*(registers+USER_RAX)=0xffffffffffffffff;}
+                return 0;
+            }
+            let now:u64=native_kernel_timer_read();
+            unsafe{sleep_start[active]=now;sleep_ticks[active]=value as u32;*(registers+USER_RAX)=0;}
+            native_user_context_save(context_at(active),frame);
+            return wait_for_task(active,frame);
         }
         if value!=expected || (unsafe{*mailbox(active,0)} as u64)!=expected { return native_kernel_qemu_exit(4); }
         if operation==0 && unsafe{reports[active]}==0 {
@@ -79,8 +123,10 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             native_kernel_serial_write("SOTLAS: ring3 calls and timer switching OK\n",43);
             native_kernel_serial_write("SOTLAS: kernel page fault isolated and both tasks reclaimed\n",60);
             if unsafe{loaded_apps} {
+                if unsafe{idle_periods}<2 { return native_kernel_qemu_exit(14); }
                 native_kernel_serial_write("SOTLAS: independently linked user programs OK\n",46);
                 native_kernel_serial_write("SOTLAS: user yield and kernel clock OK\n",39);
+                native_kernel_serial_write("SOTLAS: timer sleep and idle wake OK\n",37);
             }
             return native_kernel_qemu_exit(42);
         }
@@ -93,6 +139,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             && unsafe{timer_ticks[0]}>0 && unsafe{timer_ticks[1]}>0 && observed {
             unsafe{*mailbox(0,4)=1;}
         }
+        if !task_ready(1-active,native_kernel_timer_read()) { return 0; }
         native_user_context_save(context_at(active),frame);
         return choose(1-active,frame);
     }
@@ -100,15 +147,14 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
         && unsafe{sotlas_x86_read_cr2()}==1048576 {
         let dead:NativeUserProcess=unsafe{*process_at(0)};
         let before:usize=native_kernel_pages_free();
-        let switched:u32=choose(1,frame);
-        if switched!=0 { return switched; }
+        native_user_restore_kernel();
         if !native_user_release(dead) || native_kernel_pages_free()!=before+dead.span.count {
             return native_kernel_qemu_exit(12);
         }
         let empty:NativeUserProcess=native_user_load_image(null,0);
         unsafe{*process_at(0)=empty;faulted=true;*mailbox(1,4)=1;}
         native_kernel_serial_write("SOTLAS: failed process reclaimed before survivor resumed\n",57);
-        return 0;
+        return wait_for_task(0,frame);
     }
     return native_kernel_qemu_exit(6);
 }
