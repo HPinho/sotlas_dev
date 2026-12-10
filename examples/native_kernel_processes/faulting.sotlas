@@ -5,6 +5,15 @@ pub fn user_main()->u32 {
     let box:*mut u32=unsafe{1073745920 as *mut u32};
     unsafe{*box=17;}
     if unsafe{sotlas_x86_user_call(0,17)}!=0 { return 90; }
+    if unsafe{sotlas_x86_user_call(8,0)}!=-1
+        || unsafe{sotlas_x86_user_call(7,0)}!=0
+        || unsafe{sotlas_x86_user_call(7,4294967295)}!=0 { return 97; }
+    let mut reply:i64=unsafe{sotlas_x86_user_call(8,0)};
+    while reply==-1 {
+        if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
+        reply=unsafe{sotlas_x86_user_call(8,0)};
+    }
+    if reply!=42 || unsafe{sotlas_x86_user_call(8,0)}!=-1 { return 97; }
     let start:i64=unsafe{sotlas_x86_user_call(5,0)};
     if unsafe{sotlas_x86_user_call(4,0)}!=0 { return 92; }
     let before_sleep:i64=unsafe{sotlas_x86_user_call(5,0)};

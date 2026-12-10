@@ -39,6 +39,14 @@ the kernel waits for PIT interrupts until a deadline expires. The boot
 test checks overlapping sleeps, idle wakeup with a single remaining task
 and elapsed ticks after each call.
 
+Call 7 sends an unsigned 32-bit word to the peer. It returns zero after
+enqueueing or `-1` if the peer has exited or its queue is full. Call 8
+with argument zero receives the oldest word from the caller's own queue,
+or returns `-1` when the queue is empty. Each receive queue holds four
+words. Calls are nonblocking and pass words through kernel-owned storage.
+The boot gate checks bidirectional delivery, FIFO order and wraparound,
+queue isolation, backpressure and rejection of sends to a faulted task.
+
 The timer must preempt both tasks before a test workload attempts a
 supervisor-page read. On the resulting user-mode page fault, the kernel
 switches to the survivor's address space, reclaims the failed task's

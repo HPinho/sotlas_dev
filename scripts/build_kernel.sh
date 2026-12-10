@@ -145,6 +145,7 @@ if [[ -n "$qemu" ]]; then
         grep -Fxq 'SOTLAS: independently linked user programs OK' "$output/user-programs.log"
         grep -Fxq 'SOTLAS: user yield and kernel clock OK' "$output/user-programs.log"
         grep -Fxq 'SOTLAS: timer sleep and idle wake OK' "$output/user-programs.log"
+        grep -Fxq 'SOTLAS: process messages and FIFO verified' "$output/user-programs.log"
         grep -Fxq 'SOTLAS: failed process reclaimed before survivor resumed' "$output/user-programs.log"
         echo 'Kernel processes verified: separate user roots, preemption, INT 0x80, fault isolation and page reclamation.'
     elif [[ $foundation == true ]]; then

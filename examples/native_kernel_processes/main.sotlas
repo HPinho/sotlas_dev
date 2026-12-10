@@ -13,6 +13,9 @@ static mut sleep_start:[u64;2]=0;
 static mut sleep_ticks:[u32;2]=0;
 static mut idle_wait:bool=false;
 static mut idle_periods:u32=0;
+static mut messages:[u32;8]=0;
+static mut message_head:[usize;2]=0;
+static mut message_count:[usize;2]=0;
 static mut active_task:usize=2;
 static mut page_budget:usize=0;
 static mut faulted:bool=false;
@@ -42,6 +45,34 @@ fn choose(index:usize,frame:*mut u64)->u32 {
 fn mailbox(index:usize,offset:usize)->*mut u32 {
     let process:NativeUserProcess=unsafe{*process_at(index)};
     return unsafe{(process.data+offset) as *mut u32};
+}
+
+// Each task owns a four-word receive queue. Calls run with interrupts
+// disabled, so publishing a word and updating its queue are one operation.
+fn message_send(slot:usize,word:u32)->i64 {
+    let count:usize=unsafe{message_count[slot]};
+    if count==4 || (slot==0 && unsafe{faulted}) { return -1; }
+    let tail:usize=(unsafe{message_head[slot]}+count)%4;
+    unsafe{messages[slot*4+tail]=word;message_count[slot]=count+1;}
+    return 0;
+}
+
+fn message_receive(slot:usize)->i64 {
+    let count:usize=unsafe{message_count[slot]};
+    if count==0 { return -1; }
+    let head:usize=unsafe{message_head[slot]};
+    let word:u32=unsafe{messages[slot*4+head]};
+    unsafe{message_head[slot]=(head+1)%4;message_count[slot]=count-1;}
+    return word as i64;
+}
+
+fn check_message_queue()->bool {
+    // Fill one queue, verify the other is isolated, then wrap the tail.
+    if message_send(0,11)!=0 || message_send(0,12)!=0 || message_send(0,13)!=0
+        || message_send(0,14)!=0 || message_send(0,99)!=-1 || message_receive(1)!=-1
+        || message_receive(0)!=11 || message_send(0,15)!=0 { return false; }
+    return message_receive(0)==12 && message_receive(0)==13 && message_receive(0)==14
+        && message_receive(0)==15 && message_receive(0)==-1;
 }
 
 fn task_ready(index:usize,now:u64)->bool {
@@ -109,6 +140,18 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             native_user_context_save(context_at(active),frame);
             return wait_for_task(active,frame);
         }
+        if operation==7 {
+            let mut result:i64=-1;
+            if value<=0xffffffff { result=message_send(1-active,value as u32); }
+            unsafe{*(registers+USER_RAX)=result as u64;}
+            return 0;
+        }
+        if operation==8 {
+            let mut result:i64=-1;
+            if value==0 { result=message_receive(active); }
+            unsafe{*(registers+USER_RAX)=result as u64;}
+            return 0;
+        }
         if value!=expected || (unsafe{*mailbox(active,0)} as u64)!=expected { return native_kernel_qemu_exit(4); }
         if operation==0 && unsafe{reports[active]}==0 {
             unsafe{reports[active]=1;*(registers+USER_RAX)=0;}
@@ -127,6 +170,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
                 native_kernel_serial_write("SOTLAS: independently linked user programs OK\n",46);
                 native_kernel_serial_write("SOTLAS: user yield and kernel clock OK\n",39);
                 native_kernel_serial_write("SOTLAS: timer sleep and idle wake OK\n",37);
+                native_kernel_serial_write("SOTLAS: process messages and FIFO verified\n",43);
             }
             return native_kernel_qemu_exit(42);
         }
@@ -152,7 +196,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
             return native_kernel_qemu_exit(12);
         }
         let empty:NativeUserProcess=native_user_load_image(null,0);
-        unsafe{*process_at(0)=empty;faulted=true;*mailbox(1,4)=1;}
+        unsafe{*process_at(0)=empty;message_count[0]=0;faulted=true;*mailbox(1,4)=1;}
         native_kernel_serial_write("SOTLAS: failed process reclaimed before survivor resumed\n",57);
         return wait_for_task(0,frame);
     }
@@ -162,7 +206,7 @@ pub fn kernel_interrupt(vector:u32,error:u64,frame:*mut u64)->u32 {
 pub fn kernel_main(magic:u32,info:u32)->u32 {
     if !native_kernel_serial_init() || !native_kernel_interrupts_install()
         || !native_kernel_pages_init(magic,info) || span_of::<NativeUserProcess>()!=56
-        || !native_user_install() { return native_kernel_qemu_exit(1); }
+        || !native_user_install() || !check_message_queue() { return native_kernel_qemu_exit(1); }
     unsafe{page_budget=native_kernel_pages_free();}
     // Small x86-64 test workloads: write the mailbox, report via INT 0x80,
     // wait for the scheduler, and check that GPR, stack and XMM state survived.
