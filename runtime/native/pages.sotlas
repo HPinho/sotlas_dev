@@ -66,6 +66,45 @@ pub fn native_pages_configure(mut p:*mut NativePages,start:usize,end:usize,avail
 pub fn native_pages_seal(mut p:*mut NativePages)->bool {
     if !native_pages_shape(p) {return false;}unsafe{if p.sealed {return false;}p.sealed=true;}return true;
 }
+
+// Import version 1 EFI_MEMORY_DESCRIPTOR records using the firmware stride.
+// Offer only conventional RAM and keep reserved descriptors authoritative.
+pub fn native_pages_import_uefi(p:*mut NativePages,data:*const u8,length:usize,stride:usize)->bool {
+    let address:usize=unsafe{data as usize};
+    if !native_pages_shape(p) || unsafe{p.sealed || p.free!=0}
+        || !native_pages_range(address,length) || address%8!=0
+        || stride<40 || stride%8!=0 || length<stride || length>131072 || length%stride!=0 {
+        return false;
+    }
+    let mut offset:usize=0;
+    while offset<length {
+        let entry:usize=address+offset;
+        let start:usize=unsafe{*((entry+8) as *const usize)};
+        let pages:usize=unsafe{*((entry+24) as *const usize)};
+        if start%4096!=0 || pages==0 || pages>(18446744073709551615-start)/4096 {
+            return false;
+        }
+        offset+=stride;
+    }
+    let mut pass:u32=0;
+    while pass<2 {
+        offset=0;
+        while offset<length {
+            let entry:usize=address+offset;
+            let kind:u32=unsafe{*(entry as *const u32)};
+            let start:usize=unsafe{*((entry+8) as *const usize)};
+            let pages:usize=unsafe{*((entry+24) as *const usize)};
+            let attributes:u64=unsafe{*((entry+32) as *const u64)};
+            let available:bool=kind==7 && (attributes&0x8000000000000000)==0;
+            if available==(pass==0) && !native_pages_configure(p,start,start+pages*4096,available) {
+                return false;
+            }
+            offset+=stride;
+        }
+        pass+=1;
+    }
+    return true;
+}
 fn native_pages_find(p:*const NativePages,first:usize,last:usize,count:usize,alignment:usize)->usize {
     let mut candidate:usize=first;
     unsafe {

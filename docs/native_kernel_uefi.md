@@ -44,22 +44,26 @@ direction flag and a 16-byte-aligned stack before the call. Recombine
 | 6 | Reserved kernel extent, including BSS and page padding |
 | 7 | Base of the 64 KiB kernel stack |
 
-The handoff and map remain in the loader image. Keep that image mapped and
-reserved until both have been copied into kernel-owned storage. Walk memory
-descriptors by the runtime stride and install kernel-owned page tables and
-interrupt handlers before reclaiming firmware memory or enabling interrupts.
-Returning from the kernel halts the processor.
+The handoff and map remain in the loader image. `native_kernel_pages_init_uefi`
+validates the handoff and walks the [firmware memory descriptors](https://uefi.org/specs/UEFI/2.10/07_Services_Boot_Services.html#efi-boot-services-getmemorymap)
+using the supplied stride. It registers non-runtime conventional pages
+within the first GiB with the native physical allocator. It reserves low
+memory, the kernel image and BSS, the stack, the handoff, and the map.
+Firmware allocations remain reserved. Returning from the kernel halts
+the processor.
 
 ## Verification profile
 
 The Linux SDK CI boots the removable-media image under x86-64 QEMU with
-OVMF. The guest checks the map, private stack, BSS and initialized data,
-writes two UART markers and exits through the QEMU test device with status
-85. The build also checks deterministic linking and rejection of invalid
-loader and kernel objects, with the previous image preserved.
+OVMF. The guest checks the map, private stack, BSS and initialized data.
+It allocates two aligned pages, verifies their initial contents, writes to
+both, and releases them. It checks that a released handle cannot be used or
+released again. A synthetic map exercises descriptor stride, overflow
+rejection and reservation precedence. The build also checks deterministic
+linking and rejection of invalid loader and kernel objects.
 
 The supported profile uses unsigned x86-64 UEFI, a bundled single-segment
 ELF kernel at a fixed address and firmware-provided identity mappings.
 Secure Boot signing, loading a separate kernel file at boot, physical
-hardware certification and a kernel-owned memory/interrupt setup are
+hardware certification, kernel-owned page tables and interrupt setup are
 separate capabilities.

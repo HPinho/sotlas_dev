@@ -13,7 +13,9 @@ mkdir -p "$2/esp/EFI/BOOT" "$2/src/sotlas/runtime"
 output="$(cd "$2" && pwd)"
 image="$output/esp/EFI/BOOT/BOOTX64.EFI"
 cp "$repository"/examples/native_uefi_boot/*.sotlas "$output/src/"
-cp "$repository/runtime/native/kernel_x86.sotlas" "$output/src/sotlas/runtime/"
+for name in kernel_x86 kernel_memory pages; do
+    cp "$repository/runtime/native/$name.sotlas" "$output/src/sotlas/runtime/"
+done
 environment="$(command -v env)"
 native() { "$environment" PATH="$output/no-host-tools" "$compiler" "$@"; }
 native --build-obj "$output/loader.o" "$output/src" "$output/src/loader.sotlas"
@@ -47,9 +49,10 @@ if [[ $# -eq 3 ]]; then
     if [[ -f "$output/serial.log" ]]; then cat "$output/serial.log"; fi
     if [[ $status != 85 ]] \
         || ! grep -Fq 'SOTLAS: UEFI kernel entered' "$output/serial.log" \
-        || ! grep -Fq 'SOTLAS: UEFI memory map and stack OK' "$output/serial.log"; then
+        || ! grep -Fq 'SOTLAS: UEFI memory map and stack OK' "$output/serial.log" \
+        || ! grep -Fxq 'SOTLAS: UEFI physical pages allocated and reclaimed' "$output/serial.log"; then
         echo "UEFI boot check failed (QEMU exit $status)." >&2
         exit 1
     fi
-    echo 'UEFI boot verified: ExitBootServices, ELF kernel, memory map, BSS, data and private stack.'
+    echo 'UEFI boot verified: ExitBootServices, ELF kernel, private stack and physical page allocation.'
 fi

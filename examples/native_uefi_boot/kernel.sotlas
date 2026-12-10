@@ -1,6 +1,8 @@
 barecore;
 module examples::native_uefi_kernel;
 import sotlas::runtime::kernel_x86::*;
+import sotlas::runtime::kernel_memory::*;
+import sotlas::runtime::pages::*;
 
 static mut zeroed:[u64;64]=0;
 static mut initialized:[u32;3]=[7,11,24];
@@ -23,6 +25,43 @@ fn conventional_pages(map:u64,size:u64,stride:u64)->u64 {
         offset+=stride;
     }
     return total;
+}
+
+fn check_map_import()->bool {
+    let mut pool:NativePages=native_pages_empty();
+    let p:*mut NativePages=unsafe{(&mut pool) as *mut NativePages};
+    let mut states:[u8;4]=0;
+    let mut tags:[u64;4]=0;
+    let mut descriptors:[u64;12]=0;
+    let bytes:*const u8=unsafe{((descriptors as *const u64) as usize) as *const u8};
+    descriptors[0]=7;
+    descriptors[3]=4;
+    descriptors[6]=7;
+    descriptors[7]=4096;
+    descriptors[9]=0xffffffffffffffff;
+    descriptors[10]=0x8000000000000000;
+    if !native_pages_open(p,unsafe{states as *mut u8},unsafe{tags as *mut u64},4,0)
+        || native_pages_import_uefi(p,bytes,96,40)
+        || native_pages_import_uefi(p,bytes,96,48) || unsafe{p.free}!=0 { return false; }
+    descriptors[9]=1;
+    return native_pages_import_uefi(p,bytes,96,48) && unsafe{p.free}==3
+        && states[0]==1 && states[1]==0 && states[2]==1 && states[3]==1;
+}
+
+fn check_pages(info:usize)->bool {
+    if !check_map_import() || !native_kernel_pages_init_uefi(info)
+        || native_kernel_pages_init_uefi(info) { return false; }
+    let free:usize=native_kernel_pages_free();
+    if free<4096 { return false; }
+    let span:NativePageSpan=native_kernel_pages_allocate(2,2,true);
+    let address:usize=native_kernel_page_address(span);
+    if address==0 || address%8192!=0 || native_kernel_pages_free()!=free-2 { return false; }
+    let data:*mut u8=unsafe{address as *mut u8};
+    if unsafe{*data}!=0 || unsafe{*(data+8191)}!=0 { return false; }
+    unsafe{*data=42;*(data+8191)=91;}
+    if unsafe{*data}!=42 || unsafe{*(data+8191)}!=91 { return false; }
+    return native_kernel_pages_release(span) && native_kernel_pages_free()==free
+        && native_kernel_page_address(span)==0 && !native_kernel_pages_release(span);
 }
 
 pub fn kernel_main(low:u32,high:u32)->u32 {
@@ -50,5 +89,9 @@ pub fn kernel_main(low:u32,high:u32)->u32 {
     }
     if !native_kernel_serial_write("SOTLAS: UEFI kernel entered\n",28) { return native_kernel_qemu_exit(8); }
     if !native_kernel_serial_write("SOTLAS: UEFI memory map and stack OK\n",37) { return native_kernel_qemu_exit(9); }
+    if !check_pages(info as usize) { return native_kernel_qemu_exit(10); }
+    if !native_kernel_serial_write("SOTLAS: UEFI physical pages allocated and reclaimed\n",52) {
+        return native_kernel_qemu_exit(11);
+    }
     return native_kernel_qemu_exit(42);
 }

@@ -116,6 +116,42 @@ fn kernel_pages_initialize(magic:u32,info:u32)->bool {
     return true;
 }
 
+// The UEFI loader has exited boot services and retains identity mappings.
+// Keep firmware allocations, the handoff, map, image and active stack reserved.
+pub fn native_kernel_pages_init_uefi(info:usize)->bool {
+    let flags:u64=native_kernel_interrupts_disable();
+    let ready:bool=kernel_pages_initialize_uefi(info);
+    native_kernel_interrupts_restore(flags);
+    return ready;
+}
+
+fn kernel_pages_initialize_uefi(info:usize)->bool {
+    if unsafe{kernel_pages_ready} || span_of::<NativePages>()>128 || align_of::<NativePages>()>8
+        || info%8!=0 || !kernel_memory_range(info,64)
+        || kernel_memory_read64(info)!=0x314946454c544f53
+        || kernel_memory_read64(info+32)!=1 { return false; }
+    let map:usize=kernel_memory_read64(info+8) as usize;
+    let length:usize=kernel_memory_read64(info+16) as usize;
+    let stride:usize=kernel_memory_read64(info+24) as usize;
+    let image:usize=kernel_memory_read64(info+40) as usize;
+    let extent:usize=kernel_memory_read64(info+48) as usize;
+    let stack:usize=kernel_memory_read64(info+56) as usize;
+    if image!=4194304 || extent==0 || extent%4096!=0 || !kernel_memory_range(image,extent)
+        || stack%4096!=0 || !kernel_memory_range(stack,65536) || !kernel_memory_range(map,length) {
+        return false;
+    }
+    let p:*mut NativePages=kernel_pages_context();
+    if !native_pages_open(p,unsafe{kernel_page_states as *mut u8},unsafe{kernel_page_tags as *mut u64},262144,0)
+        || !native_pages_import_uefi(p,unsafe{map as *const u8},length,stride)
+        || !native_pages_configure(p,0,image+extent,false)
+        || !native_pages_configure(p,stack,stack+65536,false)
+        || !native_pages_configure(p,info,info+64,false)
+        || !native_pages_configure(p,map,map+length,false)
+        || unsafe{p.free==0} || !native_pages_seal(p) { return false; }
+    unsafe{kernel_pages_ready=true;}
+    return true;
+}
+
 // Handles are allocation identities; callers must serialize access to their
 // payload and must stop using all aliases before release. This is not SMP-safe.
 pub fn native_kernel_pages_allocate(count:usize,alignment:usize,zero:bool)->NativePageSpan {
