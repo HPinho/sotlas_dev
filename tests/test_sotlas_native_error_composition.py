@@ -58,6 +58,61 @@ defer{a=A::Err(1);unsafe{trace=trace*10+2;}}let n:u32=a?;return B::Ok(false);}
 pub fn main_entry()->u32{let result:B=work();if unsafe{trace}!=21{return 1;}
 if let B::Err(e)=result{return e;}return 2;}''')
 
+    def test_multi_field_errors_compose_across_tags_layouts_and_cleanup(self):
+        self.program('error_multi_field', '''const SIZE:usize=2;
+struct Span{pub offset:usize;pub width:u32;}
+enum Severity{Note, Failure}
+enum Read{Ok(u8)=2,Err(u16,Span,[u32;SIZE],Severity)=7}
+enum Report{Err(u16,Span,[u32;1+1],Severity)=2,Ok([u64;8])=7}
+enum Published{Ok(bool)=11,Err(u16,Span,[u32;2],Severity)=97}
+static mut trace:u32=0;
+fn report(input:Read)->Report{
+    let mut snapshot:Read=input;
+    defer{unsafe{trace=trace*10+1;}}
+    defer{snapshot=Read::Ok(1);unsafe{trace=trace*10+2;}}
+    let value:u8=snapshot?;
+    return Report::Ok([value as u64;8]);
+}
+fn publish(input:Read)->Published{
+    let row:[u64;8]=report(input)?;
+    return Published::Ok(row[7]==42);
+}
+pub fn main_entry()->u32{
+    let bad:Published=publish(Read::Err(7,Span{offset:19,width:5},[17,42],Severity::Failure));
+    if let Published::Err(code,position,details,severity)=bad {
+        if code!=7 || position.offset!=19 || position.width!=5
+            || details[0]!=17 || details[1]!=42 || severity!=Severity::Failure {return 1;}
+    } else {return 2;}
+    if let Published::Ok(ok)=publish(Read::Ok(42)){if !ok{return 3;}}else{return 4;}
+    if unsafe{trace}!=2121{return 5;}
+    return 42;
+}''')
+
+    def test_multi_field_error_requires_the_same_order_arity_and_field_types(self):
+        errors = ('u32', '[u8;2],u32', 'u32,[u8;3]', 'u32,[u8;2],bool', 'i32,[u8;2]')
+        for index, fields in enumerate(errors):
+            with self.subTest(fields=fields):
+                self.compile(f'error_multi_mismatch_{index}', '''
+enum A{Ok(u32),Err(u32,[u8;2])}
+enum B{Ok(bool),Err(''' + fields + ''')}
+fn work(a:A)->B{let number:u32=a?;return B::Ok(number==42);}
+pub fn main_entry()->u32{return 42;}''', success=False)
+
+    def test_multi_field_error_propagates_from_unit_success(self):
+        self.program('error_multi_unit', '''
+enum Check{Ok=7,Err(u32,u8)=19}
+enum Report{Err(u32,u8)=7,Ok(bool)=19}
+fn validate(valid:bool)->Check{
+    if valid{return Check::Ok;}
+    return Check::Err(40,2);
+}
+fn report(valid:bool)->Report{validate(valid)?;return Report::Ok(true);}
+pub fn main_entry()->u32{
+    if let Report::Ok(ok)=report(true){if !ok{return 1;}}else{return 2;}
+    if let Report::Err(code,detail)=report(false){return code+(detail as u32);}
+    return 3;
+}''')
+
     def test_operand_once_and_later_arguments_skipped(self):
         self.program('error_order', '''enum A{Ok(u32),Err(u32)}enum B{Ok(bool),Err(u32)}static mut calls:u32=0;
 fn read()->A{unsafe{calls=calls+1;}return A::Err(42);}fn later()->u32{unsafe{calls=calls+100;}return 1;}

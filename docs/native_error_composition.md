@@ -1,7 +1,7 @@
 # Native Result error composition
 
 Concrete POD `Ok(T)`/`Err(E)` enums can propagate errors into a different
-result enum when both declare exactly the same error payload type:
+result enum when both declare error fields of the same types in the same order:
 
 ```sotlas
 struct Error { pub code: u32; }
@@ -24,7 +24,10 @@ execute in LIFO order. Later arguments and operations do not execute.
 ## Acceptance and rejection
 
 Both enums must have exactly Ok and Err, with at least one unqualified typed
-payload between the two variants. Each variant holds at most one payload.
+payload between the two variants. Ok holds at most one value. Err can carry
+several fields under the native payload-enum limits. When propagation crosses
+result enums, the compiler checks field count and types in declaration order
+and copies each field into the destination variant's layout.
 All payload graphs must satisfy the native POD contract. Error
 payloads may be equal scalar types or the same nominal pointer-free record or
 enum. An error record can contain supported arrays and nested POD enums. A direct

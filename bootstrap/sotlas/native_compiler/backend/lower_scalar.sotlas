@@ -2864,8 +2864,7 @@ impl ScalarLowering {
                 let mut variant: usize = self.enum_variant_starts[enumeration] as usize;
                 let end: usize = variant+self.enum_variant_counts[enumeration] as usize;
                 while variant < end {
-                    if self.variant_field_counts[variant] <= 1
-                        && sem.source_slice_equals(self.source,self.source_len,self.variant_name_offsets[variant],
+                    if sem.source_slice_equals(self.source,self.source_len,self.variant_name_offsets[variant],
                             self.variant_name_lens[variant],"Err",3) { return variant+1; }
                     variant=variant+1;
                 }
@@ -2887,9 +2886,13 @@ impl ScalarLowering {
         // Cross-result returns use their own layout, including inactive slots.
         if !self.cfg_fill_array(self.return_destination,self.struct_sizes[self.return_struct_id as usize-1] as usize,
             1,TargetTypeTag::U8,index,0,0) { return false; }
-        if fields == 1 && !self.cfg_copy_try_error_field(snapshot,
-            self.variant_field_starts[original-1] as usize,
-            self.variant_field_starts[target_variant-1] as usize,index) { return false; }
+        let from:usize=self.variant_field_starts[original-1] as usize;
+        let to:usize=self.variant_field_starts[target_variant-1] as usize;
+        let mut field:usize=0;
+        while field<(fields as usize) {
+            if !self.cfg_copy_try_error_field(snapshot,from+field,to+field,index) { return false; }
+            field+=1;
+        }
         let tag: u32 = self.append_value(TargetTypeTag::U32,0,0);
         if tag == 0 || !self.append_instruction(TargetOpcode::ConstInt,tag,TargetTypeTag::U32,0,0,index) { return false; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=self.variant_values[target_variant-1];}
