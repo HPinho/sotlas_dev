@@ -661,6 +661,21 @@ impl Parser {
 
     pub fn range_for_statement(mut self: &mut Self, keyword: Token) -> usize {
         self.advance();let mut mutable:bool=false;
+        if self.match_token(TokenKind::KwMatch) {
+            let name:Token=self.advance();
+            let pattern:usize=self.parse_match_pattern(0);
+            let separator:Token=self.expect(TokenKind::KwIn);
+            if pattern==0 || self.error_count!=0 { return 0; }
+            let source:usize=self.parse_expression();
+            if source==0 { return 0; }
+            let mut guard:usize=0;
+            if self.match_token(TokenKind::KwIf) {
+                self.advance();
+                guard=self.parse_expression();
+                if guard==0 { return 0; }
+            }
+            return self.array_for_statement(keyword,name,separator,source,false,keyword,pattern,guard);
+        }
         let qualified:bool=self.match_token(TokenKind::KwMut) || self.match_token(TokenKind::KwVar) || self.match_token(TokenKind::KwLet);
         if qualified {
             mutable=!self.match_token(TokenKind::KwLet);self.advance();
@@ -679,7 +694,7 @@ impl Parser {
         let start:usize=self.parse_expression();
         if start == 0 || self.error_count != 0 { return 0; }
         if !self.match_token(TokenKind::DotDot) {
-            return self.array_for_statement(keyword,name,separator,start,mutable,index);
+            return self.array_for_statement(keyword,name,separator,start,mutable,index,0,0);
         }
         if index.kind == TokenKind::Ident { self.reject_current();return 0; }
         self.expect(TokenKind::DotDot);
@@ -773,10 +788,14 @@ impl Parser {
     }
 
     pub fn array_for_statement(mut self: &mut Self, keyword: Token, name: Token,
-        separator: Token, source: usize, mutable: bool, position: Token) -> usize {
+        separator: Token, source: usize, mutable: bool, position: Token, pattern:usize, guard:usize) -> usize {
         if !self.match_token(TokenKind::OpenBrace) { self.reject_current();return 0; }
-        let user_body: usize = self.parse_block();
+        let mut user_body: usize = self.parse_block();
         if user_body == 0 { return 0; }
+        if pattern!=0 {
+            user_body=self.array_for_pattern(name,pattern,guard,user_body);
+            if user_body==0 { return 0; }
+        }
         self.array_signature_types=true;
         let outer: usize = self.alloc_node(AstKind::Block,keyword.span);
         let snapshot: usize = self.alloc_text_node(AstKind::LetStmt,separator);
@@ -825,6 +844,28 @@ impl Parser {
         if !self.append_child(repeating,condition) || !self.append_child(repeating,body)
             || !self.append_child(outer,repeating) { return 0; }
         return outer;
+    }
+
+    // A failed pattern or guard falls through to the next snapshot item.
+    pub fn array_for_pattern(mut self:&mut Self,name:Token,pattern:usize,guard:usize,selected:usize)->usize {
+        let choice:usize=self.alloc_node(AstKind::MatchStmt,name.span);
+        let arm:usize=self.alloc_node(AstKind::MatchArm,name.span);
+        let fallback:usize=self.alloc_node(AstKind::MatchArm,name.span);
+        let wildcard:usize=self.alloc_node(AstKind::PatternWildcard,name.span);
+        let empty:usize=self.alloc_node(AstKind::Block,name.span);
+        if choice==0 || arm==0 || fallback==0 || wildcard==0 || empty==0
+            || !self.append_child(arm,pattern) || !self.append_child(arm,selected) { return 0; }
+        if guard!=0 {
+            if !self.append_child(arm,guard) { return 0; }
+            unsafe{(*(self.nodes+arm)).int_value=1;}
+        }
+        // The final arm is an implicit skip, so an unguarded capture can
+        // make it unnecessary without creating a redundant user-written arm.
+        unsafe{(*(self.nodes+choice)).int_value=2;}
+        if !self.append_child(fallback,wildcard) || !self.append_child(fallback,empty)
+            || !self.append_child(choice,self.name_expression(name)) || !self.append_child(choice,arm)
+            || !self.append_child(choice,fallback) || !self.expand_match_patterns(choice) { return 0; }
+        return choice;
     }
 
     pub fn parse_expression_statement(mut self: &mut Self) -> usize {

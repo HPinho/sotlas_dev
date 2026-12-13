@@ -17,6 +17,76 @@ class NativeArrayIterationTests(unittest.TestCase):
         self.program('each_sum','''pub fn main_entry()->u32{let values:[u32;3]=[10,12,20];
 let mut total:u32=0;for item in values{total=total+item;}return total;}''')
 
+    def test_pattern_iteration_filters_and_destructures_snapshot(self):
+        self.program('each_pattern','''
+enum Event{Idle,Data(u32,u32)}
+static mut calls:u32=0;
+fn eligible(n:u32)->bool{unsafe{calls=calls+1;}return n!=0;}
+pub fn main_entry()->u32{
+    let mut events:[Event;5]=[Event::Idle,Event::Data(11,99),Event::Data(0,1),Event::Data(20,1),Event::Data(22,1)];
+    let mut sum:u32=0;
+    for match Event::Data(value,1) in events if eligible(value){
+        events[4]=Event::Idle;
+        sum=sum+value;
+    }
+    if unsafe{calls}!=3{return 1;}
+    return sum;
+}''')
+
+    def test_pattern_iteration_preserves_cleanup_and_loop_completion(self):
+        self.program('each_pattern_cleanup','''
+enum Item{None,Some(u32)}
+pub fn main_entry()->u32{
+    let items:[Item;4]=[Item::None,Item::Some(20),Item::Some(21),Item::Some(99)];
+    let mut sum:u32=0;
+    for match Item::Some(n) in items{
+        defer{sum=sum+n;}
+        if n==20{continue;}
+        if n==21{break;}
+    }else{sum=99;}
+    for match Item::Some(n) in items if n==0{sum=0;}else{sum=sum+1;}
+    return sum;
+}''')
+
+    def test_pattern_iteration_supports_wildcards_and_nested_loops(self):
+        self.program('each_pattern_nested','''
+enum Item{None,Some(u32)}
+pub fn main_entry()->u32{
+    let items:[Item;3]=[Item::Some(10),Item::None,Item::Some(11)];
+    let rounds:[u32;2]=[0,0];
+    let mut sum:u32=0;
+    for match _ in rounds{
+        for match Item::Some(n) in items{sum=sum+n;}
+    }
+    return sum;
+}''')
+
+    def test_pattern_iteration_binds_scalar_and_record_items(self):
+        self.program('each_pattern_records','''
+struct Row{pub code:u32;pub value:u32;}
+pub fn main_entry()->u32{
+    let rows:[Row;3]=[Row{code:1,value:20},Row{code:2,value:99},Row{code:1,value:21}];
+    let ones:[u32;1]=[1];
+    let mut sum:u32=0;
+    for match Row{code:1,value} in rows{sum=sum+value;}
+    for match value in ones{sum=sum+value;}
+    return sum;
+}''')
+
+    def test_pattern_iteration_rejects_invalid_source_guard_and_scope(self):
+        cases = (
+            'for match Event::Data(n) in 0..4{}',
+            'for match Event::Data(n) in events if n{}',
+            'for match Event::Data(n) in events{}return n;',
+            'for match Unknown::Data(n) in events{}',
+        )
+        for index, body in enumerate(cases):
+            with self.subTest(body=body):
+                self.compile(f'each_pattern_invalid_{index}', '''
+enum Event{Idle,Data(u32)}
+pub fn main_entry()->u32{let events:[Event;1]=[Event::Data(42)];
+''' + body + 'return 42;}', success=False)
+
     def test_snapshot_is_independent_from_original_updates(self):
         self.program('each_snapshot','''pub fn main_entry()->u32{let mut values:[u32;2]=[20,22];
 let mut total:u32=0;for item in values{values[1]=99;total=total+item;}return total;}''')

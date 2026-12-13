@@ -47,6 +47,19 @@ pointer/resource-bearing elements, dynamic slices, pointer iteration and
 general collection/iterator protocols remain outside the contract. Safe array
 snapshots do not establish general pointer or borrowed-reference lifetimes.
 
+## Pattern-filtered iteration
+
+The native compiler accepts `for match PATTERN in SOURCE`, optionally with
+`if GUARD` before the block. Each item is taken from the same fixed-array
+snapshot used by ordinary iteration. The body runs on a successful match
+and a true guard. Bindings are scoped to the guard and body. A nonmatching
+item or false guard advances to the next item. The completion block runs
+on exhaustion even when no item matched. A break from the body bypasses it.
+
+The compiler uses the existing statement-match checks for patterns,
+bindings and guards. Sources follow the fixed-array snapshot contract,
+including the same POD and ownership restrictions.
+
 ## Control flow and cleanup
 
 Numeric `for` loops use `start..end` for a half-open range and `start..=end`
