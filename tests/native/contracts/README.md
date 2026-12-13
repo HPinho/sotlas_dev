@@ -164,4 +164,6 @@ Scoped resource tests exercise release functions, associated functions
 and consuming receivers across lexical exits and propagated errors.
 Strided range and array tests cover both directions, signed and unsigned
 limits, snapshot indices, pattern filters, cleanup, invalid magnitude
-traps and type errors. The suite has 230 contracts.
+traps and type errors. Destructuring declarations cover exhaustive and
+guarded bindings, scope, propagation, loop jumps, ownership and cleanup.
+The suite has 245 contracts.

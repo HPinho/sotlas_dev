@@ -1,0 +1,24 @@
+module binding_payload;
+
+enum Item { End, Left(u32), Right(u32) }
+static mut trace:u32=0;
+fn record(n:u32)->void { unsafe{trace=trace*10+n;} }
+fn read(i:Item)->Item { record(1);return i; }
+fn valid(n:u32)->bool { record(2);return n>3; }
+fn select(i:Item)->u32 {
+    defer record(5);
+    let Item::Left(x) | Item::Right(x)=read(i) if valid(x) else {
+        defer record(4);
+        return 0;
+    };
+    defer record(3);
+    return x+1;
+}
+pub fn main_entry()->u32 {
+    if select(Item::Right(41))!=42 || unsafe{trace}!=1235 { return 1; }
+    unsafe{trace=0;}
+    if select(Item::Left(2))!=0 || unsafe{trace}!=1245 { return 2; }
+    unsafe{trace=0;}
+    if select(Item::End)!=0 || unsafe{trace}!=145 { return 3; }
+    return 0;
+}

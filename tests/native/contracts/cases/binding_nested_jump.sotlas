@@ -1,0 +1,6 @@
+module binding_nested_jump;
+
+pub fn main_entry()->u32 {
+    let match 1=2 else { loop { break; } };
+    return 0;
+}

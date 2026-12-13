@@ -532,6 +532,7 @@ fn driver_compile_loaded(
     let mut sema: Sema = Sema::new();
     if !sema.check_top_level_declarations(node_buffer, parser.node_count,
         module_index, source, source_length) {
+if sema.binding_fallthrough { return driver_position_error(6,sema.error_line,sema.error_col,"pattern binding else must return, break or continue",51,TokenKind::Error); }
 if sema.ownership_error_reason == 1 { return driver_position_error(6,sema.error_line,sema.error_col,"ownership constraint violated",29,TokenKind::Error); }
 if sema.ownership_error_reason == 2 { return driver_position_error(6,sema.error_line,sema.error_col,"use of moved or maybe-moved value",33,TokenKind::Error); }
 if sema.ownership_error_reason == 3 { return driver_position_error(6,sema.error_line,sema.error_col,"borrowed value cannot be mutated",32,TokenKind::Error); }

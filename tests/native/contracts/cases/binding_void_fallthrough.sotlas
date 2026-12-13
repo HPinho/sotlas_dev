@@ -1,0 +1,8 @@
+module binding_void_fallthrough;
+
+enum Event { Empty, Data(u32) }
+fn handle(event:Event)->void {
+    let Event::Data(n)=event else {};
+    probe n>0;
+}
+pub fn main_entry()->u32 { handle(Event::Empty);return 0; }

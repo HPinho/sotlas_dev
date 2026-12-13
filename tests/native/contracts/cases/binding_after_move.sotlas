@@ -1,0 +1,10 @@
+module binding_after_move;
+
+enum Item { Empty, Data(u32) }
+fn take(item:sole Item)->void {}
+pub fn main_entry()->u32 {
+    let item:sole Item=Item::Data(1);
+    take(item);
+    let Item::Data(n)=item else { return 1; };
+    return n;
+}

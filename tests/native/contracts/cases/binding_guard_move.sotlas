@@ -1,0 +1,9 @@
+module binding_guard_move;
+
+enum Item { Empty, Data(u32) }
+fn take(item:sole Item)->bool { return true; }
+pub fn main_entry()->u32 {
+    let item:sole Item=Item::Data(1);
+    let Item::Data(n)=item if take(item) else { return 1; };
+    return n;
+}

@@ -1,0 +1,13 @@
+module binding_records;
+
+struct Pair { left:u32; right:u32; }
+enum Packet { Empty, Data([u32;4]) }
+pub fn main_entry()->u32 {
+    let p:Pair=Pair{left:20,right:22};
+    let Pair{right:b,left:a}=p;
+    let packet:Packet=Packet::Data([a,1,2,b]);
+    let Packet::Data(bytes)=packet else { return 1; };
+    let [first,..,last]=bytes;
+    if first+last!=42 { return 2; }
+    return 0;
+}

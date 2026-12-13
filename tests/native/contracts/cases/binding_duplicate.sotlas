@@ -1,0 +1,7 @@
+module binding_duplicate;
+
+pub fn main_entry()->u32 {
+    let values:[u32;2]=[1,2];
+    let [x,x]=values;
+    return x;
+}

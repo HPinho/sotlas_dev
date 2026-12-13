@@ -1,0 +1,24 @@
+module binding_cleanup;
+
+static mut trace:u32=0;
+struct Ticket { pub value:u32; }
+enum Request { Missing, Open(u32) }
+fn release(t:sole Ticket)->void { unsafe { trace=trace*10+t.value; } }
+
+fn process(r:whisper Request)->u32 {
+    using release let outer:sole Ticket=Ticket{value:1};
+    let Request::Open(n)=r else {
+        using release let failed:sole Ticket=Ticket{value:3};
+        return 0;
+    };
+    using release let inner:sole Ticket=Ticket{value:2};
+    return n;
+}
+
+pub fn main_entry()->u32 {
+    let opened:sole Request=Request::Open(42);
+    let missing:sole Request=Request::Missing;
+    if process(opened)!=42 || process(missing)!=0 { return 1; }
+    if unsafe{trace}!=2131 { return 2; }
+    return 0;
+}

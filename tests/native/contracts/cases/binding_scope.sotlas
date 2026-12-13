@@ -1,0 +1,7 @@
+module binding_scope;
+
+enum V { A(u32), B }
+pub fn main_entry()->u32 {
+    let V::A(n)=V::B else { return n; };
+    return n;
+}

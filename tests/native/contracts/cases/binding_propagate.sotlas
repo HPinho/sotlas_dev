@@ -1,0 +1,15 @@
+module binding_propagate;
+
+enum V { Empty, Some(u32) }
+enum Result { Ok(V), Err(u32) }
+fn convert(input:Result)->Result {
+    let V::Some(n)=input? else { return Result::Err(3); };
+    return Result::Ok(V::Some(n+1));
+}
+pub fn main_entry()->u32 {
+    let Result::Err(code)=convert(Result::Err(8)) else { return 1; };
+    let Result::Err(missing)=convert(Result::Ok(V::Empty)) else { return 2; };
+    let Result::Ok(V::Some(answer))=convert(Result::Ok(V::Some(41))) else { return 3; };
+    if code!=8 || missing!=3 || answer!=42 { return 4; }
+    return 0;
+}

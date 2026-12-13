@@ -254,6 +254,7 @@ pub struct Sema {
     pub error_line: u32;
     pub error_col: u32;
     pub ownership_error_reason: u32;
+    pub binding_fallthrough: bool;
     pub is_in_system: bool;
     pub is_in_unsafe: bool;
     pub symbol_count: usize;
@@ -266,6 +267,7 @@ impl Sema {
             error_line: 0,
             error_col: 0,
             ownership_error_reason: 0,
+            binding_fallthrough: false,
             is_in_system: false,
             is_in_unsafe: false,
             symbol_count: 0
@@ -705,6 +707,18 @@ impl Sema {
             current_index = current.next_sibling;
         }
 
+        // Diagnose the failure block before the enclosing function's
+        // return-path check can obscure the local cause.
+        let mut candidate:usize=1;
+        while candidate<node_count {
+            let block:AstNode=unsafe{*(nodes+candidate)};
+            if block.kind==AstKind::Block && block.int_value==2
+                && !self.binding_failure_exits(nodes,node_count,candidate,0) {
+                self.binding_fallthrough=true;
+                return self.reject_node(block);
+            }
+            candidate=candidate+1;
+        }
         if !self.check_native_ownership(nodes, node_count, source, source_len) { return false; }
         let mut node_index: usize = 1;
         while node_index < node_count {
@@ -4598,6 +4612,44 @@ impl Sema {
             }
         }
         return true;
+    }
+
+    // A refutable declaration may resume only on success. Control-context
+    // checks separately require a loop for break and continue. Never count
+    // jumps inside a nested loop or deferred work as exits from this block.
+    pub fn binding_failure_exits(self:&Self,nodes:*const AstNode,count:usize,index:usize,depth:usize)->bool {
+        if index==0 || index>=count || depth>=128 { return false; }
+        let node:AstNode=unsafe{*(nodes+index)};
+        if node.kind==AstKind::ReturnStmt || node.kind==AstKind::ContinueStmt
+            || node.kind==AstKind::BreakStmt { return true; }
+        let first:usize=node.first_child;
+        if first==0 || first>=count { return false; }
+        if node.kind==AstKind::IfStmt {
+            let yes:usize=unsafe{(*(nodes+first)).next_sibling};
+            if !self.binding_failure_exits(nodes,count,yes,depth+1) { return false; }
+            return self.binding_failure_exits(nodes,count,unsafe{(*(nodes+yes)).next_sibling},depth+1);
+        }
+        if node.kind==AstKind::MatchStmt {
+            let mut arm:usize=unsafe{(*(nodes+first)).next_sibling};
+            if arm==0 { return false; }
+            let mut seen:usize=0;
+            while arm!=0 {
+                if arm>=count || seen>=count { return false; }
+                let pattern:usize=unsafe{(*(nodes+arm)).first_child};
+                if pattern==0 || pattern>=count
+                    || !self.binding_failure_exits(nodes,count,unsafe{(*(nodes+pattern)).next_sibling},depth+1) { return false; }
+                arm=unsafe{(*(nodes+arm)).next_sibling};seen=seen+1;
+            }
+            return true;
+        }
+        if node.kind!=AstKind::Block && node.kind!=AstKind::UnsafeBlock { return false; }
+        let mut child:usize=first;
+        let mut visited:usize=0;
+        while child!=0 && child<count && visited<count {
+            if self.binding_failure_exits(nodes,count,child,depth+1) { return true; }
+            child=unsafe{(*(nodes+child)).next_sibling};visited=visited+1;
+        }
+        return false;
     }
 
     pub fn block_returns_value(

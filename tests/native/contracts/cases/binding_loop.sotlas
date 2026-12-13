@@ -1,0 +1,16 @@
+module binding_loop;
+
+enum V { Empty, Some(u32) }
+pub fn main_entry()->u32 {
+    let items:[V;4]=[V::Empty,V::Some(2),V::Some(0),V::Some(8)];
+    let mut total:u32=0;
+    for index,item in items {
+        defer { total=total+1; }
+        let V::Some(n)=item if n>0 else {
+            if index==0 { continue; } else { break; }
+        };
+        total=total+n;
+    } else { return 1; }
+    if total!=5 { return 2; }
+    return 0;
+}

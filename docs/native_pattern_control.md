@@ -26,6 +26,33 @@ the subject. Nested loops retain their own jump targets; an `if let` does not
 introduce a loop target. A `?` operand can return before a new iteration starts.
 Lexical defers execute in LIFO order on all supported structured exits.
 
+## Destructuring declarations
+
+Use `let PATTERN = SUBJECT;` for an exhaustive array, record or qualified
+variant pattern. The explicit form `let match PATTERN = SUBJECT;` also
+accepts scalar tests, grouped patterns and alternatives. Ordinary names
+after `let` keep their existing declaration syntax.
+
+When a pattern can fail, supply `else { ... }` before the semicolon.
+An optional `if` guard follows the subject and requires an explicit
+failure block. The compiler evaluates the subject once, tests the pattern
+and evaluates the guard only on a match. A failed pattern or false guard
+enters the same failure block. Propagation through `?` exits the function
+before matching.
+
+Captures are immutable and visible to the guard and the remaining
+statements in the enclosing block. The failure block has no access to the
+new bindings. Every failure path must return or jump to an enclosing loop
+with `break` or `continue`, even in a void function. A jump inside a nested
+loop cannot establish that guarantee. The compiler checks both branches
+of a conditional and every arm of an exhaustive match.
+
+The native parser represents successive declarations as nested success
+arms. It accepts up to 32 such declarations per ordinary statement block,
+subject to the existing match expansion, AST and backend depth limits.
+This syntax does not extend match expression value blocks. Normal ownership,
+scope cleanup and deferred-call rules apply on both paths.
+
 ## Patterns and boundaries
 
 The constructs reuse native match decisions, nominal checks and POD payload
