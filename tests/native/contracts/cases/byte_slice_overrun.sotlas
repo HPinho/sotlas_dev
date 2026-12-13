@@ -1,0 +1,7 @@
+module byte_slice_overrun;
+fn length(bytes:&[u8])->usize { return bytes.length; }
+fn forward(bytes:&[u8],end:usize)->usize { return length(bytes[..end]); }
+pub fn main_entry()->u32 {
+    let values:[u8;3]=[1,2,3];
+    return forward(values,4) as u32;
+}

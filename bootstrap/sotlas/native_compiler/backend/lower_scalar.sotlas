@@ -3177,10 +3177,26 @@ impl ScalarLowering {
         first_parameter: usize, parameter_count: usize) -> u32 {
         if argument == 0 || argument >= self.node_count { return 0; }
         let node:AstNode=unsafe{*(self.nodes+argument)};
+        if node.kind==AstKind::ExprByteSlice {
+            return self.lower_byte_slice(argument,node,first_parameter,parameter_count);
+        }
+        return self.byte_view_base(argument,first_parameter,parameter_count);
+    }
+
+    pub fn byte_view_base(mut self:&mut Self,argument:usize,first_parameter:usize,parameter_count:usize)->u32 {
+        let node:AstNode=unsafe{*(self.nodes+argument)};
         if self.byte_view_use(argument) {
             return self.find_parameter_value(first_parameter,parameter_count,node.str_offset,node.str_len);
         }
         let sem:Sema=Sema::new();
+        if sem.byte_view_literal(node,self.source,self.source_len) {
+            let start:usize=unsafe{g_rodata_len};
+            let bytes:u32=self.lower_string_literal(argument);
+            if bytes==0 { return 0; }
+            let length:usize=unsafe{g_rodata_len}-start-1;
+            let count:u32=self.byte_view_count(length,argument);
+            return self.make_byte_view(bytes,count,argument);
+        }
         let length:usize=sem.byte_view_array(self.nodes,self.node_count,argument,self.source,self.source_len);
         if length == 0 { return 0; }
         let slot:usize=self.cfg_find_local(node.str_offset,node.str_len);
@@ -3188,17 +3204,77 @@ impl ScalarLowering {
             || self.local_array_types[slot] as TargetTypeTag!=TargetTypeTag::U8
             || self.local_struct_ids[slot]!=0 { return 0; }
         let bytes:u32=self.local_value_ids[slot];
+        let count:u32=self.byte_view_count(length,argument);
+        return self.make_byte_view(bytes,count,argument);
+    }
+
+    pub fn byte_view_count(mut self:&mut Self,length:usize,index:usize)->u32 {
+        let count:u32=self.append_value(TargetTypeTag::U64,0,0);
+        if count==0 || !self.append_instruction(TargetOpcode::ConstInt,count,TargetTypeTag::U64,0,0,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=length as u64;}
+        return count;
+    }
+
+    pub fn make_byte_view(mut self:&mut Self,bytes:u32,count:u32,argument:usize)->u32 {
+        if bytes==0 || count==0 { return 0; }
         let descriptor:u32=self.append_value(TargetTypeTag::Pointer,0,0);
-        if bytes == 0 || descriptor == 0 || !self.append_instruction(
+        if descriptor == 0 || !self.append_instruction(
             TargetOpcode::AllocStack,descriptor,TargetTypeTag::Pointer,0,0,argument) { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=16;}
-        let count:u32=self.append_value(TargetTypeTag::U64,0,0);
-        if count == 0 || !self.append_instruction(TargetOpcode::ConstInt,count,TargetTypeTag::U64,0,0,argument) { return 0; }
-        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=length as u64;}
         if !self.cfg_store(descriptor,bytes,TargetTypeTag::Pointer,argument)
             || !self.cfg_store(descriptor,count,TargetTypeTag::U64,argument) { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
         return descriptor;
+    }
+
+    pub fn byte_slice_bound(mut self:&mut Self,low:u32,high:u32,index:usize)->bool {
+        if low==0 || high==0 || unsafe{(*(self.values+low as usize-1)).type_tag}!=TargetTypeTag::U64
+            || unsafe{(*(self.values+high as usize-1)).type_tag}!=TargetTypeTag::U64 { return false; }
+        let condition:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        let operands:u32=self.operand_count as u32;
+        if condition==0 || !self.append_operand(low) || !self.append_operand(high)
+            || !self.append_instruction(TargetOpcode::Compare,condition,TargetTypeTag::Bool,operands,2,index) {
+            return false;
+        }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=89;}
+        let first:u32=self.operand_count as u32;
+        return self.append_operand(condition)
+            && self.append_instruction(TargetOpcode::Probe,0,TargetTypeTag::Bool,first,1,index);
+    }
+
+    pub fn lower_byte_slice(mut self:&mut Self,index:usize,node:AstNode,
+        first_parameter:usize,parameter_count:usize)->u32 {
+        let base:usize=node.first_child;
+        if base==0 || base>=self.node_count { return 0; }
+        let descriptor:u32=self.byte_view_base(base,first_parameter,parameter_count);
+        if descriptor==0 { return 0; }
+        let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
+        if length==0 { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
+        let mut child:usize=unsafe{(*(self.nodes+base)).next_sibling};
+        let mut start:u32=0;
+        if (node.int_value&1)!=0 {
+            if child==0 || child>=self.node_count { return 0; }
+            start=self.lower_expression(child,TargetTypeTag::U64,first_parameter,parameter_count);
+            child=unsafe{(*(self.nodes+child)).next_sibling};
+        } else { start=self.byte_view_count(0,index); }
+        let mut end:u32=length;
+        if (node.int_value&2)!=0 {
+            if child==0 || child>=self.node_count { return 0; }
+            end=self.lower_expression(child,TargetTypeTag::U64,first_parameter,parameter_count);
+        }
+        if !self.byte_slice_bound(start,end,index) || !self.byte_slice_bound(end,length,index) { return 0; }
+        let count:u32=self.append_value(TargetTypeTag::U64,0,0);
+        let first:u32=self.operand_count as u32;
+        if count==0 || !self.append_operand(end) || !self.append_operand(start)
+            || !self.append_instruction(TargetOpcode::Sub,count,TargetTypeTag::U64,first,2,index) { return 0; }
+        let bytes:u32=self.cfg_payload_load(descriptor,TargetTypeTag::Pointer,index);
+        let address:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        let offset:u32=self.operand_count as u32;
+        if bytes==0 || address==0 || !self.append_operand(bytes) || !self.append_operand(start)
+            || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,offset,2,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=1;}
+        return self.make_byte_view(address,count,index);
     }
 
     pub fn lower_byte_view_read(mut self: &mut Self, index: usize, node: AstNode,

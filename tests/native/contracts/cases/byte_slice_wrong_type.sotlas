@@ -1,0 +1,6 @@
+module byte_slice_wrong_type;
+fn length(bytes:&[u8])->usize { return bytes.length; }
+pub fn main_entry()->u32 {
+    let values:[u16;3]=[1,2,3];
+    return length(values[..]) as u32;
+}

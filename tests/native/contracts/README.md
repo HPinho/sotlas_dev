@@ -156,8 +156,10 @@ casts. Nine atomic access cases cover 32- and 64-bit loads and stores,
 misalignment traps, and invalid pointers, widths and values. Ten atomic
 update cases cover the previous value returned by exchange, addition and
 subtraction, arithmetic wraparound, compare-and-swap success and failure,
-misalignment traps and invalid calls. Checked byte views and zero-copy
-CSV tests exercise typed bounds, forbidden escapes and decoded fields.
+misalignment traps and invalid calls. Checked byte views, byte subslices, and
+zero-copy CSV tests exercise typed bounds, forbidden escapes and decoded fields.
+Subslice cases check half-open bounds, omitted endpoints, empty views, decoded
+literal byte counts, evaluation order and range traps.
 Scoped resource tests exercise release functions, associated functions
 and consuming receivers across lexical exits and propagated errors. The
-suite has 214 contracts.
+suite has 219 contracts.

@@ -54,6 +54,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Whole-array updates (SV8.95) | Replace bounded mutable arrays/fields/globals from stored, literal, call and contextual values; stage before publication and reinitialize definitely moved exclusive arrays |
 | Composed data models (SV8.96) | Resolve finite mixed record/enum/array dependencies, pass and match those values, retain POD ownership checks and serialize nested tagged static data; execute the event-pipeline example |
 | Structured error propagation | Use `?` between concrete results with different success types and matching error fields, including multiple scalars, POD records, enums and fixed arrays. See [the error composition contract](native_error_composition.md). |
+| Byte subslices | Pass a half-open range from a fixed byte array, an existing byte-view parameter or a string literal to an internal `&[u8]` parameter. The native compiler checks bounds and constructs a borrowed descriptor. |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |

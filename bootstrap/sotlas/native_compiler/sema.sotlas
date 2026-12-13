@@ -721,6 +721,8 @@ impl Sema {
             }
             if node.kind == AstKind::ExprBitAccess
                 && !self.check_native_bit_access(nodes,node_count,node,source,source_len) { return self.reject_node(node); }
+            if node.kind == AstKind::ExprByteSlice
+                && !self.check_byte_slice(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
             // A false module assertion is diagnosed by the typed constant evaluator.
             let mould_probe: bool = node.kind == AstKind::ProbeStmt && node.parent != 0 && node.parent < node_count
                 && unsafe { (*(nodes+node.parent)).kind } == AstKind::MouldBlock;
@@ -1061,6 +1063,7 @@ impl Sema {
         if parent == 0 || parent >= count { return false; }
         let expression: AstNode=unsafe{*(nodes+parent)};
         if expression.first_child == index {
+            if expression.kind==AstKind::ExprByteSlice { return true; }
             if expression.kind != AstKind::ExprIndex && (expression.kind != AstKind::ExprFieldAccess
                 || !self.source_slice_equals(source,length,expression.str_offset,expression.str_len,"length",6)) { return false; }
             // A projection is always an rvalue. Do not expose an lvalue to
@@ -1078,6 +1081,14 @@ impl Sema {
             }
             return true;
         }
+        return self.byte_view_call_argument(nodes,count,index,source,length);
+    }
+
+    pub fn byte_view_call_argument(self:&Self,nodes:*const AstNode,count:usize,
+        index:usize,source:*const u8,length:usize)->bool {
+        let parent:usize=unsafe{(*(nodes+index)).parent};
+        if parent==0 || parent>=count { return false; }
+        let expression:AstNode=unsafe{*(nodes+parent)};
         if expression.kind != AstKind::ExprCall || expression.first_child == 0
             || expression.first_child >= count { return false; }
         let callee: AstNode=unsafe{*(nodes+expression.first_child)};
@@ -1097,6 +1108,22 @@ impl Sema {
             argument=unsafe{(*(nodes+argument)).next_sibling};
         }
         return false;
+    }
+
+    pub fn byte_view_literal(self:&Self,node:AstNode,source:*const u8,length:usize)->bool {
+        return node.kind==AstKind::ExprLiteral && node.str_len>=2
+            && node.str_offset<length && node.str_len<=length-node.str_offset
+            && unsafe{*(source+node.str_offset)}==34;
+    }
+
+    pub fn check_byte_slice(self:&Self,nodes:*const AstNode,count:usize,
+        index:usize,source:*const u8,length:usize)->bool {
+        if !self.byte_view_call_argument(nodes,count,index,source,length) { return false; }
+        let base:usize=unsafe{(*(nodes+index)).first_child};
+        return base!=0 && base<count
+            && (self.byte_view_binding(nodes,count,base,source,length)!=0
+                || self.byte_view_array(nodes,count,base,source,length)!=0
+                || self.byte_view_literal(unsafe{*(nodes+base)},source,length));
     }
 
     pub fn byte_view_array(self: &Self, nodes: *const AstNode, count: usize,
@@ -4374,7 +4401,9 @@ impl Sema {
                 if self.byte_view_type(nodes,node_count,expected_type,source,source_len) {
                     if callee.kind != AstKind::ExprIdent
                         || (self.byte_view_binding(nodes,node_count,argument_index,source,source_len) == 0
-                            && self.byte_view_array(nodes,node_count,argument_index,source,source_len) == 0) {
+                            && self.byte_view_array(nodes,node_count,argument_index,source,source_len) == 0
+                            && !self.byte_view_literal(argument,source,source_len)
+                            && argument.kind!=AstKind::ExprByteSlice) {
                         return self.reject_node(argument);
                     }
                     parameter_index=parameter.next_sibling;argument_index=argument.next_sibling;continue;

@@ -2604,7 +2604,31 @@ impl Parser {
                 continue;
             }
             let open: Token = self.advance();
-            let index_expr: usize = self.parse_expression();
+            let mut index_expr:usize=0;
+            if !self.match_token(TokenKind::DotDot) {
+                index_expr=self.parse_expression();
+                if index_expr==0 { return 0; }
+            }
+            if self.match_token(TokenKind::DotDot) {
+                self.advance();
+                let slice:usize=self.alloc_node(AstKind::ExprByteSlice,open.span);
+                if slice==0 || !self.append_child(slice,expr) { return 0; }
+                let mut bounds:i64=0;
+                if index_expr!=0 {
+                    if !self.append_child(slice,index_expr) { return 0; }
+                    bounds=1;
+                }
+                if !self.match_token(TokenKind::CloseBracket) {
+                    let end:usize=self.parse_expression();
+                    if end==0 || !self.append_child(slice,end) { return 0; }
+                    bounds+=2;
+                }
+                self.expect(TokenKind::CloseBracket);
+                if self.error_count!=0 { return 0; }
+                unsafe{(*(self.nodes+slice)).int_value=bounds;}
+                expr=slice;
+                continue;
+            }
             if index_expr == 0 || !self.match_token(TokenKind::CloseBracket) {
                 self.record_unexpected(self.current());
                 return 0;

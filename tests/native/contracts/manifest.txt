@@ -62,6 +62,11 @@ pass csv_reader_reject cases/csv_reader_reject.sotlas
 pass csv_reader_metadata cases/csv_reader_metadata.sotlas
 pass csv_number_fields cases/csv_number_fields.sotlas
 pass byte_view_values cases/byte_view_values.sotlas
+pass byte_slice_calls cases/byte_slice_calls.sotlas
+trap byte_slice_reversed cases/byte_slice_reversed.sotlas
+trap byte_slice_overrun cases/byte_slice_overrun.sotlas
+reject byte_slice_escape cases/byte_slice_escape.sotlas
+reject byte_slice_wrong_type cases/byte_slice_wrong_type.sotlas
 trap byte_view_bounds cases/byte_view_bounds.sotlas
 reject byte_view_return cases/byte_view_return.sotlas
 reject byte_view_storage cases/byte_view_storage.sotlas
