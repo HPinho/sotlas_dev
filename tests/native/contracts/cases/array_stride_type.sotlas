@@ -1,0 +1,8 @@
+module array_stride_type;
+
+pub fn main_entry()->u32 {
+    let data:[u32;2]=[1,2];
+    let step:bool=true;
+    for value in data by step { break; }
+    return 0;
+}

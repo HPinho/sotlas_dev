@@ -1,0 +1,22 @@
+module array_stride;
+
+static mut calls:u32=0;
+fn amount()->u32 { unsafe{calls=calls+1;}return 2; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;6]=[1,2,3,4,5,6];
+    let mut sum:u32=0;
+    for index, mut item in data by -amount() {
+        if index+1!=item { return 1; }
+        data[1]=9;
+        item=item+1;
+        sum=sum*10+item;
+        continue;
+    } else { sum=sum+1; }
+    if sum!=754 || unsafe{calls}!=1 { return 2; }
+    sum=0;
+    for i, value in data by 2 { sum=sum*10+value; }
+    if sum!=135 { return 3; }
+    for value in data by -4294967295 { sum=sum+value; }
+    if sum!=141 { return 4; }
+    return 0;
+}

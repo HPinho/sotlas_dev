@@ -1,0 +1,8 @@
+module range_stride_negative;
+
+pub fn main_entry()->u32 {
+    let amount:i32=-1;
+    let high:i32=2;
+    for i in high..0 by -amount { break; }
+    return 0;
+}

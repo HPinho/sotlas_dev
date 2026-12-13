@@ -1,0 +1,7 @@
+module array_stride_zero;
+
+pub fn main_entry()->u32 {
+    let data:[u32;2]=[1,2];
+    for value in data by -0 { break; }
+    return 0;
+}

@@ -1,0 +1,8 @@
+module range_stride_type;
+
+pub fn main_entry()->u32 {
+    let amount:u64=2;
+    let high:u32=10;
+    for i in 0..high by amount { return i; }
+    return 0;
+}

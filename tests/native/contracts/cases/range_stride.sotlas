@@ -1,0 +1,32 @@
+module range_stride;
+
+static mut trace:u32=0;
+fn mark(n:u32)->u32 { unsafe { trace=trace*10+n; } return n; }
+fn record(n:u32)->void { unsafe { trace=trace*10+n; } }
+pub fn main_entry()->u32 {
+    let by:u32=2;
+    let mut total:u32=0;
+    for i in mark(1)..=mark(7) by mark(by) {
+        defer record(i);
+        if i==3 { continue; }
+        total=total+i;
+    } else { total=total+1; }
+    if unsafe{trace}!=1721357 || total!=14 { return 1; }
+    total=0;
+    for mut i in 9..1 by -by {
+        if i==3 { break; }
+        total=total*10+i;
+        i=0;
+    } else { return 2; }
+    if total!=975 { return 3; }
+    total=0;
+    for i in 1..8 by 3 {
+        for j in i..=0 by -2 { total=total+j; }
+    }
+    if total!=23 { return 4; }
+    for i in 2..8 by -1 { return 5; } else { total=0; }
+    for i in 4..=4 by -9 { total=total+i; }
+    for i in 4..4 by 2 { return 6; }
+    if total!=4 { return 7; }
+    return 0;
+}

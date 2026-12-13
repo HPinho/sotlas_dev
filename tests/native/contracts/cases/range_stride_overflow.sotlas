@@ -1,0 +1,7 @@
+module range_stride_overflow;
+
+pub fn main_entry()->u32 {
+    let end:u8=20;
+    for i in 0..end by 256 { break; }
+    return 0;
+}

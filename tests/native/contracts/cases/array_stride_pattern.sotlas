@@ -1,0 +1,19 @@
+module array_stride_pattern;
+
+enum Item{None,Some(u32)}
+pub fn main_entry()->u32 {
+    let items:[Item;5]=[Item::Some(1),Item::Some(7),Item::None,Item::Some(9),Item::Some(3)];
+    let mut sum:u32=0;
+    for match Item::Some(n) in items by -2 if n>1 {
+        defer { sum=sum+n; }
+    } else { sum=sum+1; }
+    if sum!=4 { return 1; }
+    for match Item::Some(n) in items by 2 {
+        for match Item::Some(m) in items by -2 {
+            sum=sum+n*m;
+            break;
+        } else { return 2; }
+    }
+    if sum!=16 { return 3; }
+    return 0;
+}

@@ -218,3 +218,14 @@ reject using_cleanup_receiver_nonvoid cases/using_cleanup_receiver_nonvoid.sotla
 reject using_cleanup_receiver_move cases/using_cleanup_receiver_move.sotlas
 reject using_cleanup_static_mismatch cases/using_cleanup_static_mismatch.sotlas
 syntax using_cleanup_malformed_path cases/using_cleanup_malformed_path.sotlas
+pass range_stride cases/range_stride.sotlas
+pass range_stride_limits cases/range_stride_limits.sotlas
+trap range_stride_zero cases/range_stride_zero.sotlas
+trap range_stride_negative cases/range_stride_negative.sotlas
+reject range_stride_type cases/range_stride_type.sotlas
+syntax range_stride_bad cases/range_stride_bad.sotlas
+reject range_stride_overflow cases/range_stride_overflow.sotlas
+pass array_stride cases/array_stride.sotlas
+pass array_stride_pattern cases/array_stride_pattern.sotlas
+trap array_stride_zero cases/array_stride_zero.sotlas
+reject array_stride_type cases/array_stride_type.sotlas

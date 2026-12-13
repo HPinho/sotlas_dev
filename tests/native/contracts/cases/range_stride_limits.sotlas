@@ -1,0 +1,28 @@
+module range_stride_limits;
+
+pub fn main_entry()->u32 {
+    let top:u8=255;
+    let bottom:i8=-128;
+    let high:i8=127;
+    let mut n:u32=0;
+    for i in 250..=top by 3 { n=n+(i as u32); }
+    if n!=503 { return 1; }
+    n=510;
+    for i in top..0 by -85 { n=n-(i as u32); }
+    if n!=0 { return 2; }
+    n=0;
+    for i in bottom..=high by 127 {
+        if i!=bottom && i!=-1 && i!=126 { return 3; }
+        n=n+1;
+    }
+    for i in high..=bottom by -127 {
+        if i!=high && i!=0 && i!=-127 { return 4; }
+        n=n+1;
+    }
+    if n!=6 { return 5; }
+    let last:u64=18446744073709551615;
+    for i in last..=0 by -last { n=n+1;continue; }
+    for i in 0..last by last { n=n+1; }
+    if n!=9 { return 6; }
+    return 0;
+}

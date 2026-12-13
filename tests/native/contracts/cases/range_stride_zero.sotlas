@@ -1,0 +1,7 @@
+module range_stride_zero;
+
+fn step()->u32 { return 0; }
+pub fn main_entry()->u32 {
+    for i in 10..0 by step() { return 1; }
+    return 0;
+}

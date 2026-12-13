@@ -60,6 +60,29 @@ The compiler uses the existing statement-match checks for patterns,
 bindings and guards. Sources follow the fixed-array snapshot contract,
 including the same POD and ownership restrictions.
 
+## Strides and reverse traversal
+
+The optional clause `by magnitude` advances by a positive integer.
+A leading minus after `by` selects reverse traversal. The remaining
+expression supplies the magnitude, evaluated once after the source or
+both bounds. A nonpositive magnitude traps before the first iteration,
+even on an empty range. The word `by` remains an ordinary identifier
+outside this clause.
+
+Numeric ranges start at the written first bound in either direction.
+The magnitude must match the bounds' integer type. A literal magnitude
+inherits that type. A range pointing away from its endpoint is empty.
+An inclusive endpoint is visited only when a step lands exactly on it.
+The compiler checks the remaining distance before advancing, including
+when the two bounds have opposite signs.
+
+Fixed arrays take a `u32` magnitude. Traversal starts at index zero or
+the last index. An index binding always reports the original snapshot
+position. For pattern loops, the stride precedes the optional guard.
+The compiler selects positions before testing patterns and guards.
+Skipping a position leaves the stride unchanged. Natural exhaustion
+runs the completion block, while an explicit break skips it.
+
 ## Control flow and cleanup
 
 Numeric `for` loops use `start..end` for a half-open range and `start..=end`
@@ -67,7 +90,8 @@ to include the final value. A literal bound, optionally signed, takes the
 inferred integer type of the other bound. For example, `0..count` binds a
 `usize` index when `count` is `usize`. Two untyped bounds default to `u32`.
 Literals must fit the selected type, and explicitly typed bounds must match.
-Bounds are evaluated once, in source order. A descending range is empty.
+Bounds are evaluated once, in source order. Without a reverse step,
+a descending range is empty.
 Equal inclusive bounds
 produce one iteration. The cursor records exhaustion at the inclusive endpoint
 before the user body, so `continue` runs cleanup and exits even at the maximum
