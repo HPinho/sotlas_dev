@@ -614,23 +614,25 @@ impl Parser {
         }
         self.advance();
 
-        let block_node: usize = self.alloc_node(AstKind::Block, open_tok.span);
-        if block_node == 0 {
+        let root_block: usize = self.alloc_node(AstKind::Block, open_tok.span);
+        if root_block == 0 {
             return 0;
         }
 
-        let mut scope:usize=block_node;
+        // A pattern binding redirects subsequent statements to its success
+        // block. The caller always receives the original lexical block.
+        let mut block_node: usize = root_block;
         let mut bindings:usize=0;
         while !self.is_at_end() && !self.match_token(TokenKind::CloseBrace) {
             if self.starts_pattern_binding() {
                 if bindings>=32 { self.reject_current();return 0; }
-                scope=self.append_pattern_binding(scope);
-                if scope==0 { return 0; }
+                block_node=self.append_pattern_binding(block_node);
+                if block_node==0 { return 0; }
                 bindings=bindings+1;
                 continue;
             }
             if self.using_statement() {
-                if !self.append_using_statement(scope) { return 0; }
+                if !self.append_using_statement(block_node) { return 0; }
                 continue;
             }
             let before: usize = self.cursor;
@@ -638,7 +640,7 @@ impl Parser {
             if stmt_node == 0 {
                 return 0;
             }
-            if !self.append_child(scope, stmt_node) {
+            if !self.append_child(block_node, stmt_node) {
                 return 0;
             }
             if self.cursor <= before {
@@ -652,14 +654,14 @@ impl Parser {
         // Expand alternatives inside out only after the entire continuation
         // exists. Otherwise later alternatives would get an empty body.
         while bindings!=0 {
-            let arm:usize=unsafe{(*(self.nodes+scope)).parent};
+            let arm:usize=unsafe{(*(self.nodes+block_node)).parent};
             let choice:usize=unsafe{(*(self.nodes+arm)).parent};
-            scope=unsafe{(*(self.nodes+choice)).parent};
+            block_node=unsafe{(*(self.nodes+choice)).parent};
             if !self.expand_match_patterns(choice) { return 0; }
             bindings=bindings-1;
         }
         self.advance();
-        return block_node;
+        return root_block;
     }
 
     pub fn operator_tag(self: &Self, kind: TokenKind) -> i64 {
