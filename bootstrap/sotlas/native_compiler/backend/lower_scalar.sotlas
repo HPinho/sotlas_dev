@@ -7765,6 +7765,7 @@ impl ScalarLowering {
                 || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime
                 || native_atomic_expression(node.kind) { return true; }
             if node.kind == AstKind::AssignStmt && node.int_value != 0 { return true; }
+            if node.kind == AstKind::Block && node.int_value == 3 { return true; }
             if node.kind == AstKind::ExprIdent && self.global_record_id(i) != 0 { needs_cfg=true; }
             let mut signed_narrow: bool = false;
             if node.kind == AstKind::TypeRef {
@@ -8175,6 +8176,84 @@ impl ScalarLowering {
         let first: u32 = self.operand_count as u32;
         return self.append_operand(value)
             && self.append_instruction(TargetOpcode::Probe,0,TargetTypeTag::Bool,first,1,index);
+    }
+
+    // Evaluate each place and its corresponding RHS in source pair order.
+    // Keep scalar SSA values and independent POD copies until every pair
+    // succeeds. An early return from '?' bypasses all destination stores.
+    pub fn cfg_parallel_assignment(mut self:&mut Self,group:usize,
+        first_parameter:usize,parameter_count:usize)->bool {
+        let mut destinations:[u32;32]=0;
+        let mut snapshots:[u32;32]=0;
+        let mut types:[u32;32]=0;
+        let mut records:[u32;32]=0;
+        let mut count:usize=0;
+        let mut index:usize=unsafe{(*(self.nodes+group)).first_child};
+        while index!=0 {
+            if index>=self.node_count || count>=32 { return self.reject(group); }
+            let pair:AstNode=unsafe{*(self.nodes+index)};
+            let place:usize=pair.first_child;
+            if pair.kind!=AstKind::AssignStmt || place==0 || place>=self.node_count { return self.reject(index); }
+            let left:AstNode=unsafe{*(self.nodes+place)};
+            let right:usize=left.next_sibling;
+            if right==0 || right>=self.node_count { return self.reject(index); }
+            let mut root:usize=place;
+            if left.kind==AstKind::ExprIndex || left.kind==AstKind::ExprFieldAccess { root=left.first_child; }
+            if root==0 || root>=self.node_count { return self.reject(place); }
+            let base:AstNode=unsafe{*(self.nodes+root)};
+            if base.kind!=AstKind::ExprIdent { return self.reject(place); }
+            let slot:usize=self.cfg_find_local(base.str_offset,base.str_len);
+            if slot>=self.local_count { return self.reject(place); }
+            let mut typ:TargetTypeTag=TargetTypeTag::Invalid;
+            let mut address:u32=self.local_value_ids[slot];
+            let mut record:u32=self.local_struct_ids[slot];
+            if left.kind==AstKind::ExprIndex {
+                address=self.cfg_local_array_index_address(place,first_parameter,parameter_count);
+                typ=self.local_array_types[slot] as TargetTypeTag;
+            } else if left.kind==AstKind::ExprFieldAccess {
+                if record==0 || self.local_array_counts[slot]!=0 { return self.reject(place); }
+                let field:u32=self.find_field(record,left.str_offset,left.str_len);
+                if field==0 { return self.reject(place); }
+                let offset:usize=field as usize-1;
+                if self.field_byte_counts[offset]!=0 { return self.reject(place); }
+                address=self.payload_address(address,self.field_offsets[offset],place);
+                typ=self.field_type_tags[offset] as TargetTypeTag;
+                record=self.field_struct_ids[offset];
+            } else {
+                if self.local_array_counts[slot]!=0 { return self.reject(place); }
+                typ=self.local_storage_types[slot] as TargetTypeTag;
+            }
+            if address==0 { return self.reject(place); }
+            if record!=0 {
+                if pair.int_value!=0 || !self.array_record_copyable(record,0)
+                    || self.cfg_struct_id(right,0)!=record { return self.reject(index); }
+                let source_address:u32=self.cfg_struct_address(right,first_parameter,parameter_count,0);
+                let copy:u32=self.allocate_struct(record,index);
+                if source_address==0 || copy==0
+                    || !self.cfg_copy_fields(copy,source_address,record,0,0,index,0) { return self.reject(right); }
+                snapshots[count]=copy;
+                records[count]=record;
+            } else {
+                if !target_type_is_integer(typ) && !target_type_is_float(typ)
+                    && typ!=TargetTypeTag::Bool { return self.reject(place); }
+                let value:u32=self.lower_assignment_value(index,address,typ,right,first_parameter,parameter_count);
+                if value==0 || unsafe{(*(self.values+value as usize-1)).type_tag}!=typ { return self.reject(right); }
+                snapshots[count]=value;
+                types[count]=typ as u32;
+            }
+            destinations[count]=address;
+            count=count+1;
+            index=pair.next_sibling;
+        }
+        if count<2 { return self.reject(group); }
+        let mut i:usize=0;
+        while i<count {
+            if records[i]!=0 {
+                if !self.cfg_copy_fields(destinations[i],snapshots[i],records[i],0,0,group,0) { return false; }
+            } else if !self.cfg_store(destinations[i],snapshots[i],types[i] as TargetTypeTag,group) { return false; }
+            i=i+1;
+        }
+        return true;
     }
 
     pub fn cfg_simple(mut self: &mut Self, index: usize, first_parameter: usize, parameter_count: usize) -> bool {
@@ -8612,7 +8691,9 @@ impl ScalarLowering {
             self.local_count = self.defer_locals[cursor];
             let node: AstNode = unsafe { *(self.nodes + payload) };
             let mut valid: bool = false;
-            if node.kind == AstKind::Block || node.kind == AstKind::UnsafeBlock {
+            if node.kind==AstKind::Block && node.int_value==3 {
+                valid=self.cfg_parallel_assignment(payload,first_parameter,parameter_count);
+            } else if node.kind == AstKind::Block || node.kind == AstKind::UnsafeBlock {
                 let mut block_index: usize = payload;
                 if node.kind == AstKind::UnsafeBlock { block_index = node.first_child; }
                 if block_index == 0 || block_index >= self.node_count { return self.reject(payload); }
@@ -10259,6 +10340,8 @@ impl ScalarLowering {
                     if return_sem.loop_body_returns(self.nodes,self.node_count,body_index)
                         && !self.cfg_jump(header,index) { return self.reject(index); }
                 }
+            } else if stmt.kind==AstKind::Block && stmt.int_value==3 {
+                if !self.cfg_parallel_assignment(index,first_parameter,parameter_count) { return false; }
             } else if stmt.kind == AstKind::UnsafeBlock || stmt.kind == AstKind::Block
                 || stmt.kind == AstKind::GateStmt || stmt.kind == AstKind::QuenchStmt {
                 let mut block_index: usize = index;

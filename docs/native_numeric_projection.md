@@ -15,6 +15,31 @@ enums and unsupported operator/type pairs are rejected. Readonly destinations
 are rejected for both ordinary and compound stores. The legacy Sotlas C
 emitter rejects this new place form rather than emitting a plain assignment.
 
+## Simultaneous assignment
+
+In native statement blocks, a comma-separated list of destinations can
+share one assignment operator. Supply one expression per destination,
+with two to 32 pairs. Each pair uses the destination's type. The same
+syntax accepts arithmetic, remainder, shift and bitwise compound operators
+when every pair supports the operation.
+
+The compiler processes pairs from left to right. It computes a destination
+address once, reads the old value for a compound operation, then evaluates
+the corresponding right operand. It saves scalars as IR values and copies
+plain records into independent storage. Only after all pairs succeed does
+it write the results in order. If destinations overlap, the last write
+to each location wins.
+
+Propagation through `?` leaves all pending stores unapplied. Side effects
+of calls already evaluated remain visible. This is not an atomic operation
+across threads. A deferred assignment evaluates its pairs at cleanup time.
+
+Supported destinations are mutable plain locals, their direct fields and
+individual elements of local fixed arrays. Whole record assignments require
+the same pointer-free POD type. Whole arrays, raw pointer stores, globals,
+ownership-qualified destinations and nested projections are outside this
+profile. The legacy C emitter rejects simultaneous assignments.
+
 ## Caller-backed CPU kernels
 
 `runtime/native/tensor_cpu.sotlas` provides concrete f32 buffer descriptors,

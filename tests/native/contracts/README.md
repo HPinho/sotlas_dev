@@ -166,4 +166,7 @@ Strided range and array tests cover both directions, signed and unsigned
 limits, snapshot indices, pattern filters, cleanup, invalid magnitude
 traps and type errors. Destructuring declarations cover exhaustive and
 guarded bindings, scope, propagation, loop jumps, ownership and cleanup.
-The suite has 245 contracts.
+Simultaneous assignment covers rotations, scalar and record swaps, indexed
+destinations, overlapping writes, compound operations, failure propagation,
+deferred stores and rejected type, ownership and arity mismatches.
+The suite has 258 contracts.

@@ -1,0 +1,15 @@
+module parallel_rotation;
+
+pub fn main_entry()->u32 {
+    let mut a:u32=1;let mut b:u32=2;let mut c:u32=3;
+    a,b,c=b,c,a;
+    if a!=2 || b!=3 || c!=1 { return 1; }
+    a,b,c+=b,c,a;
+    if a!=5 || b!=4 || c!=3 { return 2; }
+    let mut x:u8=255;let mut f:f64=1.25;let mut ok:bool=false;
+    x,f,ok=12,2.5,true;
+    if x!=12 || f!=2.5 || !ok { return 3; }
+    for i in 0..3 { a,b=b,a; }
+    if a!=4 || b!=5 { return 4; }
+    return 0;
+}

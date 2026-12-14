@@ -944,6 +944,17 @@ impl Sema {
                             return false;
                         }
                         let binding: AstNode = unsafe { *(nodes + binding_index) };
+                        if node.parent!=0 && node.parent<node_count {
+                            let group:AstNode=unsafe{*(nodes+node.parent)};
+                            if group.kind==AstKind::Block && group.int_value==3 {
+                                let declared:usize=self.binding_type_ref(nodes,node_count,binding_index);
+                                if binding.kind!=AstKind::LetStmt || binding.int_value!=1
+                                    || (binding.parent!=0 && unsafe{(*(nodes+binding.parent)).kind}==AstKind::Module)
+                                    || (declared!=0 && unsafe{(*(nodes+declared)).int_value}!=0) {
+                                    return self.reject_node(assignment_target);
+                                }
+                            }
+                        }
                         if field_depth != 0 && self.readonly_pointer_type(nodes,node_count,
                             self.binding_type_ref(nodes,node_count,binding_index),source,source_len) {
                             return self.reject_node(assignment_target);

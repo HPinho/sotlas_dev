@@ -1,0 +1,17 @@
+module parallel_defer;
+
+pub fn main_entry()->u32 {
+    let mut a:u32=1;let mut b:u32=2;
+    {
+        defer a,b=b,a;
+        a=3;
+    }
+    if a!=2 || b!=3 { return 1; }
+    for i in 0..2 {
+        defer { a,b=b,a; }
+        if i==0 { continue; }
+        break;
+    }
+    if a!=2 || b!=3 { return 2; }
+    return 0;
+}

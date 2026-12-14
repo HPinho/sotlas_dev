@@ -244,3 +244,16 @@ pass binding_cleanup cases/binding_cleanup.sotlas
 reject binding_guard_move cases/binding_guard_move.sotlas
 reject binding_after_move cases/binding_after_move.sotlas
 reject binding_void_fallthrough cases/binding_void_fallthrough.sotlas
+pass parallel_rotation cases/parallel_rotation.sotlas
+pass parallel_places cases/parallel_places.sotlas
+pass parallel_records cases/parallel_records.sotlas
+pass parallel_operators cases/parallel_operators.sotlas
+pass parallel_early_exit cases/parallel_early_exit.sotlas
+pass parallel_defer cases/parallel_defer.sotlas
+reject parallel_immutable cases/parallel_immutable.sotlas
+reject parallel_mismatch cases/parallel_mismatch.sotlas
+reject parallel_overflow cases/parallel_overflow.sotlas
+reject parallel_owners cases/parallel_owners.sotlas
+reject parallel_record_type cases/parallel_record_type.sotlas
+syntax parallel_short cases/parallel_short.sotlas
+syntax parallel_long cases/parallel_long.sotlas

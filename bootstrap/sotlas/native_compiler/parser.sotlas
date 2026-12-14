@@ -1045,7 +1045,63 @@ impl Parser {
         return self.finish_expression_statement(left);
     }
 
+    pub fn assignment_operator(self:&Self,kind:TokenKind)->TokenKind {
+        if kind==TokenKind::PlusEqual { return TokenKind::Plus; }
+        if kind==TokenKind::MinusEqual { return TokenKind::Minus; }
+        if kind==TokenKind::StarEqual { return TokenKind::Star; }
+        if kind==TokenKind::SlashEqual { return TokenKind::Slash; }
+        if kind==TokenKind::PercentEqual { return TokenKind::Percent; }
+        if kind==TokenKind::AmpEqual { return TokenKind::Amp; }
+        if kind==TokenKind::PipeEqual { return TokenKind::Pipe; }
+        if kind==TokenKind::CaretEqual { return TokenKind::Caret; }
+        if kind==TokenKind::ShlEqual { return TokenKind::Shl; }
+        if kind==TokenKind::ShrEqual { return TokenKind::Shr; }
+        return TokenKind::Error;
+    }
+
+    // A simultaneous assignment is a marked block of ordinary typed pairs.
+    // Keep each place and value exactly once for scope and ownership checks.
+    pub fn parallel_assignment(mut self:&mut Self,first:usize)->usize {
+        let mut places:[usize;32]=0;
+        places[0]=first;
+        let mut count:usize=1;
+        while self.match_token(TokenKind::Comma) {
+            if count>=32 { self.reject_current();return 0; }
+            self.advance();
+            let place:usize=self.parse_expression();
+            if place==0 { self.reject_current();return 0; }
+            places[count]=place;
+            count=count+1;
+        }
+        let op:Token=self.current();
+        let operation:TokenKind=self.assignment_operator(op.kind);
+        if op.kind!=TokenKind::Equal && operation==TokenKind::Error { self.reject_current();return 0; }
+        self.advance();
+        let group:usize=self.alloc_node(AstKind::Block,op.span);
+        if group==0 { return 0; }
+        unsafe{(*(self.nodes+group)).int_value=3;}
+        let mut i:usize=0;
+        while i<count {
+            if i!=0 {
+                if !self.match_token(TokenKind::Comma) { self.reject_current();return 0; }
+                self.advance();
+            }
+            let value:usize=self.parse_expression();
+            let pair:usize=self.alloc_node(AstKind::AssignStmt,op.span);
+            if value==0 || pair==0 || !self.append_child(pair,places[i])
+                || !self.append_child(pair,value) || !self.append_child(group,pair) {
+                self.reject_current();return 0;
+            }
+            if op.kind!=TokenKind::Equal { unsafe{(*(self.nodes+pair)).int_value=self.operator_tag(operation);} }
+            i=i+1;
+        }
+        self.expect(TokenKind::SemiColon);
+        if self.error_count!=0 { return 0; }
+        return group;
+    }
+
     pub fn finish_expression_statement(mut self: &mut Self, left: usize) -> usize {
+        if self.match_token(TokenKind::Comma) { return self.parallel_assignment(left); }
         if self.match_token(TokenKind::Equal) || self.match_token(TokenKind::PlusEqual)
             || self.match_token(TokenKind::MinusEqual) || self.match_token(TokenKind::StarEqual)
             || self.match_token(TokenKind::SlashEqual)
@@ -1062,16 +1118,7 @@ impl Parser {
             if assign_tok.kind != TokenKind::Equal {
                 let original: AstNode=unsafe{*(self.nodes+left)};
                 let mut operation: Token=assign_tok;
-                if assign_tok.kind == TokenKind::PlusEqual { operation.kind=TokenKind::Plus; }
-                if assign_tok.kind == TokenKind::MinusEqual { operation.kind=TokenKind::Minus; }
-                if assign_tok.kind == TokenKind::StarEqual { operation.kind=TokenKind::Star; }
-                if assign_tok.kind == TokenKind::SlashEqual { operation.kind=TokenKind::Slash; }
-                if assign_tok.kind == TokenKind::PercentEqual { operation.kind=TokenKind::Percent; }
-                if assign_tok.kind == TokenKind::AmpEqual { operation.kind=TokenKind::Amp; }
-                if assign_tok.kind == TokenKind::PipeEqual { operation.kind=TokenKind::Pipe; }
-                if assign_tok.kind == TokenKind::CaretEqual { operation.kind=TokenKind::Caret; }
-                if assign_tok.kind == TokenKind::ShlEqual { operation.kind=TokenKind::Shl; }
-                if assign_tok.kind == TokenKind::ShrEqual { operation.kind=TokenKind::Shr; }
+                operation.kind=self.assignment_operator(assign_tok.kind);
                 if original.kind == AstKind::ExprIdent {
                     // Preserve the existing name-only normalization and IR.
                     let copied: usize=self.alloc_node(AstKind::ExprIdent,original.span);

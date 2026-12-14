@@ -1,0 +1,9 @@
+module parallel_record_type;
+
+struct A { pub n:u32; }
+struct B { pub n:u32; }
+pub fn main_entry()->u32 {
+    let mut a:A=A{n:1};let mut b:B=B{n:2};
+    a,b=b,a;
+    return 0;
+}

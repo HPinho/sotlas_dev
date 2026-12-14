@@ -1,0 +1,22 @@
+module parallel_early_exit;
+
+enum Work { Ok(u32), Err(u32) }
+static mut trace:u32=0;
+fn save(a:u32,b:u32)->void { unsafe{trace=a*10+b;} }
+fn step(fail:bool)->Work {
+    if fail { return Work::Err(7); }
+    return Work::Ok(4);
+}
+fn run(fail:bool)->Work {
+    let mut a:u32=1;let mut b:u32=2;
+    defer { save(a,b); }
+    a,b=3,step(fail)?;
+    return Work::Ok(a+b);
+}
+pub fn main_entry()->u32 {
+    let Work::Err(code)=run(true) else { return 1; };
+    if code!=7 || unsafe{trace}!=12 { return 2; }
+    let Work::Ok(total)=run(false) else { return 3; };
+    if total!=7 || unsafe{trace}!=34 { return 4; }
+    return 0;
+}

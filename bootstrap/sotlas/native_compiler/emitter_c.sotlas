@@ -847,6 +847,9 @@ impl CEmitter {
         let payload: AstNode = unsafe { *(self.nodes + payload_index) };
 
         if payload.kind == AstKind::Block {
+            // A deferred simultaneous assignment requires snapshots before
+            // stores. Emitting its pairs as sequential C would change swaps.
+            if payload.int_value == 3 { return false; }
             return self.emit_braced_block(payload_index);
         }
         return self.emit_statement_payload(payload_index);

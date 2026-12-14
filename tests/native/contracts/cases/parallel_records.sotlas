@@ -1,0 +1,15 @@
+module parallel_records;
+
+struct Pair { pub left:u32; pub right:u32; }
+pub fn main_entry()->u32 {
+    let mut a:Pair=Pair{left:1,right:2};
+    let mut b:Pair=Pair{left:3,right:4};
+    a,b=b,a;
+    if a.left!=3 || a.right!=4 || b.left!=1 || b.right!=2 { return 1; }
+    a.left,b.right=b.right,a.left;
+    if a.left!=2 || b.right!=3 { return 2; }
+    let mut rows:[Pair;2]=[a,b];
+    rows[0],rows[1]=rows[1],rows[0];
+    if rows[0].left!=1 || rows[1].right!=4 { return 3; }
+    return 0;
+}

@@ -1,0 +1,8 @@
+module parallel_owners;
+
+struct Item { pub n:u32; }
+pub fn main_entry()->u32 {
+    let mut a:sole Item=Item{n:1};let mut b:sole Item=Item{n:2};
+    a,b=b,a;
+    return 0;
+}
