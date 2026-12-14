@@ -11,9 +11,19 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1425](https://github.com/HPinho/sotlas_dev/actions/runs/45707837755)
-passed for `08894e3222c5ee0e920fdd06bed1875b5d06c207`. Use that revision as
-the comparison point until a newer revision passes the full matrix.
+[CI #1494](https://github.com/HPinho/sotlas_dev/actions/runs/49278548673)
+passed for `99cad063f2dc4e1ac9f45dc20fd3ae47b0cc99da`.
+
+At the start of each delivery, check the full CI workflow for pushes to
+`main`. Use the newest commit on the main branch with a successful full
+run as the baseline. Record its SHA and run link here in the next delivery.
+A failed, cancelled or incomplete run leaves the previous baseline in place.
+Review the entire diff from that baseline, including any intervening fixes.
+
+For compiler changes, run the native contracts, self-hosting tests and
+the affected Stage 1 frontend closure tests before pushing. When a capacity
+changes, test the previous boundary, the new maximum and the first rejected
+input. Check that a failed build leaves no output object.
 
 Before pushing a native language change, run the affected execution and
 rejection tests, including existing negative cases for any newly supported

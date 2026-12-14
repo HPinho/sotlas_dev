@@ -4324,8 +4324,8 @@ array parameters/returns and record arrays stored inside other records remain
 outside this contract. Deferred ownership-free actions may read/write these
 local elements; record return values are copied before deferred writes run.
 
-The object writer supports up to 8,192 call patches and 4,096 data patches,
-with a combined relocation table of 12,288 entries. Its scratch tables share
+The object writer supports up to 16,384 call patches and 4,096 data patches,
+with a combined relocation table of 20,480 entries. Its scratch tables share
 the compiler's existing module-global emission context; emission is sequential.
 Capacity exhaustion still rejects the object. Large local scalar arrays retain
 their existing 4,096-element bound.

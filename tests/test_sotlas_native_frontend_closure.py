@@ -715,10 +715,15 @@ if copy.value!=42 || read(items[1])!=42{return 1;}return copy.value as u32;}'''
         self.execute(self.compile('record_array_element_return',source))
 
     def test_native_object_call_patch_table_accepts_compiler_sized_workloads(self):
-        prefix='fn noop()->void{}pub fn main_entry()->u32{'
-        self.execute(self.compile('native_many_call_patches',prefix+'noop();'*4100+'return 42;}'))
-        self.execute(self.compile('native_call_patch_capacity_exact',prefix+'noop();'*8192+'return 42;}'))
-        self.compile('native_call_patch_capacity',prefix+'noop();'*8193+'return 42;}',success=False)
+        prefix = 'fn noop()->void{}pub fn main_entry()->u32{'
+        capacity = 16384
+        # Exercise both sides of the previous boundary and the new limit.
+        for count in (4100, 8192, 8193, capacity):
+            with self.subTest(calls=count):
+                source = prefix + 'noop();' * count + 'return 42;}'
+                self.execute(self.compile(f'native_call_patches_{count}', source))
+        overflow = prefix + 'noop();' * (capacity + 1) + 'return 42;}'
+        self.compile('native_call_patch_overflow', overflow, success=False)
 
     def test_local_record_arrays_reject_layout_type_and_escape_errors(self):
         prefix='struct Token{pub value:u32;}struct Other{pub value:u32;}'
