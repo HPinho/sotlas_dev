@@ -1,0 +1,35 @@
+module word_op_exhaustive;
+
+pub fn main_entry()->u32 {
+    for raw in 0..256 {
+        let x:u8=raw as u8;
+        let mut bits:u32=raw;
+        let mut reversed:u32=0;
+        let mut ones:u32=0;
+        let mut leading:u32=8;
+        let mut trailing:u32=8;
+        for i in 0..8 {
+            let bit:u32=bits%2;
+            reversed=reversed*2+bit;
+            ones+=bit;
+            if bit==1 {
+                leading=7-i;
+                if trailing==8 { trailing=i; }
+            }
+            bits/=2;
+        }
+        if (count_ones::<u8>(x) as u32)!=ones || (count_zeros::<u8>(x) as u32)!=8-ones { return 1; }
+        if (leading_zeros::<u8>(x) as u32)!=leading || (trailing_zeros::<u8>(x) as u32)!=trailing { return 2; }
+        let inverse:u8=(255-raw) as u8;
+        if (leading_ones::<u8>(inverse) as u32)!=leading || (trailing_ones::<u8>(inverse) as u32)!=trailing { return 3; }
+        if (reverse_bits::<u8>(x) as u32)!=reversed || swap_bytes::<u8>(x)!=x { return 4; }
+        let mut expected:u32=raw;
+        for amount in 0..256 {
+            let n:u8=amount as u8;
+            let shifted:u8=rotate_left::<u8>(x,n);
+            if (shifted as u32)!=expected || rotate_right::<u8>(shifted,n)!=x { return 5; }
+            expected=(expected*2)%256+expected/128;
+        }
+    }
+    return 0;
+}

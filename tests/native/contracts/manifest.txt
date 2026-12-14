@@ -269,3 +269,17 @@ reject repeat_jump cases/repeat_jump.sotlas
 reject repeat_move cases/repeat_move.sotlas
 syntax repeat_missing cases/repeat_missing.sotlas
 syntax repeat_delimiter cases/repeat_delimiter.sotlas
+pass word_op_exhaustive cases/word_op_exhaustive.sotlas
+pass word_op_wide cases/word_op_wide.sotlas
+pass word_op_constants cases/word_op_constants.sotlas
+pass word_op_order cases/word_op_order.sotlas
+pass word_op_propagate cases/word_op_propagate.sotlas
+reject word_op_signed cases/word_op_signed.sotlas
+reject word_op_float cases/word_op_float.sotlas
+reject word_op_operand cases/word_op_operand.sotlas
+reject word_op_distance cases/word_op_distance.sotlas
+reject word_op_overflow cases/word_op_overflow.sotlas
+reject word_op_result cases/word_op_result.sotlas
+reject word_op_dynamic cases/word_op_dynamic.sotlas
+syntax word_op_missing cases/word_op_missing.sotlas
+syntax word_op_extra cases/word_op_extra.sotlas

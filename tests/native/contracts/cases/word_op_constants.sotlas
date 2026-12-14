@@ -1,0 +1,13 @@
+module word_op_constants;
+
+const HIGH:u64=reverse_bits::<u64>(1);
+const FLIPPED:u16=swap_bytes::<u16>(4660);
+static WORD:u32=rotate_left::<u32>(3,31);
+pub fn main_entry()->u32 {
+    let count:u64=comptime (leading_zeros::<u64>(0));
+    let low:u8=comptime (trailing_ones::<u8>(255));
+    if count!=64 || low!=8 || HIGH!=9223372036854775808 { return 1; }
+    if FLIPPED!=13330 || unsafe{WORD}!=2147483649 { return 2; }
+    if count_ones::<u64>(HIGH)!=1 { return 3; }
+    return 0;
+}

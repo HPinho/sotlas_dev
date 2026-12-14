@@ -728,6 +728,14 @@ impl ScalarLowering {
         if index == 0 || index >= self.node_count || depth >= 64 { return false; }
         let node: AstNode = unsafe { *(self.nodes + index) };
         if node.kind == AstKind::ExprLiteral || node.kind == AstKind::ExprPath || node.kind == AstKind::ExprLayout { return true; }
+        if node.kind==AstKind::ExprWordOp {
+            if node.first_child==0 || node.first_child>=self.node_count { return false; }
+            let operand:usize=unsafe{(*(self.nodes+node.first_child)).next_sibling};
+            if !self.constant_shape_valid(operand,depth+1) { return false; }
+            let distance:usize=unsafe{(*(self.nodes+operand)).next_sibling};
+            if node.int_value<9 { return distance==0; }
+            return self.constant_shape_valid(distance,depth+1);
+        }
         if node.kind == AstKind::ExprIdent {
             let mut sem: Sema = Sema::new();
             if self.find_module_const(node.str_offset,node.str_len) < 0 {
@@ -2933,6 +2941,89 @@ impl ScalarLowering {
         return unsafe{(*(self.nodes+parent)).str_offset};
     }
 
+    pub fn word_literal(mut self:&mut Self,typ:TargetTypeTag,bits:u64,index:usize)->u32 {
+        let id:u32=self.append_value(typ,0,0);
+        if id==0 || !self.append_instruction(TargetOpcode::ConstInt,id,typ,0,0,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=bits;}
+        return id;
+    }
+
+    // Use the same width-preserving IR for constant evaluation and runtime.
+    // These operations require no optional CPU instruction extensions.
+    pub fn lower_word_operation(mut self:&mut Self,index:usize,expected:TargetTypeTag,
+        first_parameter:usize,parameter_count:usize)->u32 {
+        let node:AstNode=unsafe{*(self.nodes+index)};
+        let op:i64=node.int_value;
+        let typ:TargetTypeTag=self.type_tag_for(node.first_child);
+        if op<1 || op>10 || (expected!=TargetTypeTag::Invalid && expected!=typ)
+            || (typ!=TargetTypeTag::U8 && typ!=TargetTypeTag::U16
+                && typ!=TargetTypeTag::U32 && typ!=TargetTypeTag::U64) { return 0; }
+        let width:u64=target_integer_width(typ) as u64;
+        let full:u64=18446744073709551615;
+        let mask:u64=full >> ((64 as u64)-width);
+        let operand:usize=unsafe{(*(self.nodes+node.first_child)).next_sibling};
+        if operand==0 || operand>=self.node_count { return 0; }
+        let mut value:u32=self.lower_expression(operand,typ,first_parameter,parameter_count);
+        if value==0 || unsafe{(*(self.values+value as usize-1)).type_tag}!=typ { return 0; }
+        let distance:usize=unsafe{(*(self.nodes+operand)).next_sibling};
+        if op>=9 {
+            if distance==0 || distance>=self.node_count { return 0; }
+            let amount:u32=self.lower_expression(distance,typ,first_parameter,parameter_count);
+            if amount==0 || unsafe{(*(self.values+amount as usize-1)).type_tag}!=typ { return 0; }
+            // Normalize both counts so a whole rotation never shifts by width.
+            let limit:u32=self.word_literal(typ,width-1,index);
+            let count:u32=self.lower_arithmetic_values(92,typ,amount,limit,index);
+            let complement:u32=self.lower_arithmetic_values(81,typ,self.word_literal(typ,width,index),count,index);
+            let inverse:u32=self.lower_arithmetic_values(92,typ,complement,limit,index);
+            let mut left:u32=count;
+            let mut right:u32=inverse;
+            if op==10 { left=inverse;right=count; }
+            let high:u32=self.lower_arithmetic_values(96,typ,value,left,index);
+            let low:u32=self.lower_arithmetic_values(97,typ,value,right,index);
+            return self.lower_arithmetic_values(93,typ,high,low,index);
+        }
+        if distance!=0 { return 0; }
+        if op==2 || op==4 || op==6 {
+            value=self.lower_arithmetic_values(94,typ,value,self.word_literal(typ,mask,index),index);
+        }
+        if op==3 || op==4 {
+            // Fill all positions below the highest set bit, then invert.
+            let mut shift:u64=1;
+            while shift<width {
+                let part:u32=self.lower_arithmetic_values(97,typ,value,self.word_literal(typ,shift,index),index);
+                value=self.lower_arithmetic_values(93,typ,value,part,index);
+                shift=shift*2;
+            }
+            value=self.lower_arithmetic_values(94,typ,value,self.word_literal(typ,mask,index),index);
+        } else if op==5 || op==6 {
+            // (~x) & (x-1) selects the trailing zero run, including x=0.
+            let flipped:u32=self.lower_arithmetic_values(94,typ,value,self.word_literal(typ,mask,index),index);
+            let previous:u32=self.lower_arithmetic_values(81,typ,value,self.word_literal(typ,1,index),index);
+            value=self.lower_arithmetic_values(92,typ,flipped,previous,index);
+        }
+        // Adjacent lanes double in width each round. Sum their counts or
+        // exchange their positions, starting at byte lanes for swap_bytes.
+        let mut lane:u64=1;
+        if op==8 { lane=8; }
+        while lane<width {
+            let pattern:u64=mask / (((1 as u64)<<lane)+1);
+            let select:u32=self.word_literal(typ,pattern,index);
+            let amount:u32=self.word_literal(typ,lane,index);
+            let low:u32=self.lower_arithmetic_values(92,typ,value,select,index);
+            let shifted:u32=self.lower_arithmetic_values(97,typ,value,amount,index);
+            let high:u32=self.lower_arithmetic_values(92,typ,shifted,select,index);
+            if op>=7 {
+                let moved:u32=self.lower_arithmetic_values(96,typ,low,amount,index);
+                value=self.lower_arithmetic_values(93,typ,moved,high,index);
+            } else {
+                value=self.lower_arithmetic_values(80,typ,low,high,index);
+            }
+            if value==0 { return 0; }
+            lane=lane*2;
+        }
+        return value;
+    }
+
     pub fn lower_bit_access(mut self: &mut Self, index: usize, expected: TargetTypeTag,
         first_parameter: usize, parameter_count: usize) -> u32 {
         if self.constant_evaluation || (expected != TargetTypeTag::Invalid && expected != TargetTypeTag::U64) { return 0; }
@@ -3390,6 +3481,9 @@ impl ScalarLowering {
         }
         if expression.kind == AstKind::TryExpr && !self.constant_evaluation {
             return self.lower_try_value(expression_index,type_tag,first_parameter,parameter_count);
+        }
+        if expression.kind==AstKind::ExprWordOp {
+            return self.lower_word_operation(expression_index,type_tag,first_parameter,parameter_count);
         }
         if expression.kind == AstKind::ExprBitAccess {
             return self.lower_bit_access(expression_index,type_tag,first_parameter,parameter_count);
@@ -4864,6 +4958,7 @@ impl ScalarLowering {
 
     pub fn lower_arithmetic_values(mut self: &mut Self, operator_tag: i64, type_tag: TargetTypeTag,
         left: u32, right: u32, expression_index: usize) -> u32 {
+        if left==0 || right==0 { return 0; }
         let mut opcode: TargetOpcode = TargetOpcode::Invalid;
         if operator_tag == 80 {
             opcode = TargetOpcode::Add;
@@ -5175,6 +5270,7 @@ impl ScalarLowering {
         }
         if expression.kind == AstKind::ExprFieldAccess && self.byte_view_use(expression.first_child) { return TargetTypeTag::U64; }
         if expression.kind == AstKind::ExprIndex && self.byte_view_use(expression.first_child) { return TargetTypeTag::U8; }
+        if expression.kind==AstKind::ExprWordOp { return self.type_tag_for(expression.first_child); }
         if expression.kind == AstKind::ExprLayout || expression.kind == AstKind::ExprBitAccess { return TargetTypeTag::U64; }
         if expression.kind == AstKind::ExprArrayLength { return TargetTypeTag::U32; }
         if self.payload_record(expression_index) != 0 { return TargetTypeTag::Pointer; }
@@ -7760,7 +7856,7 @@ impl ScalarLowering {
         while i < self.node_count {
             let node: AstNode = unsafe { *(self.nodes + i) };
             if node.kind == AstKind::FnDecl { break; }
-            if node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
+            if node.kind == AstKind::ExprWordOp || node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
                 || node.kind == AstKind::GateStmt || node.kind == AstKind::QuenchStmt
                 || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime
                 || native_atomic_expression(node.kind) { return true; }

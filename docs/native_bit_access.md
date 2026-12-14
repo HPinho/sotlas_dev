@@ -37,6 +37,33 @@ not use a runtime local or parameter. The compiler rejects reversed ranges,
 positions outside the operand width and non-unsigned bases. `slit` and `notch`
 can still be used as ordinary field names outside the bit-access syntax.
 
+## Fixed-width word operations
+
+The native compiler recognizes these operations with an explicit `::<T>`
+suffix. Choose `u8`, `u16`, `u32` or `u64`. Each operand and the result
+have type `T`, including counts and rotation distances. Untyped literals
+must fit that width. Calls without the suffix use ordinary name resolution.
+
+| Operation | Result |
+| --- | --- |
+| `count_ones`, `count_zeros` | Number of matching bits over the entire word |
+| `leading_ones`, `leading_zeros` | Length of the matching run from the most significant end |
+| `trailing_ones`, `trailing_zeros` | Length of the matching run from the least significant end |
+| `reverse_bits` | Reverses the order of all bits |
+| `swap_bytes` | Reverses byte order within the selected width and preserves bit order within each byte |
+| `rotate_left`, `rotate_right` | Rotates the first operand by the second operand modulo the word width |
+
+A run spanning the entire word returns its width. A rotation by zero or a
+multiple of the width preserves the input. Swapping bytes in a single byte
+also preserves the input.
+
+Operands execute once in source order. If the first operand propagates an
+error, the rotation distance is never evaluated. The compiler lowers the
+operations to unsigned shifts, masks and arithmetic in Target IR. Module
+constants, static initializers and `comptime` use the same operations within
+the constant evaluator's existing 128-instruction limit. No CPU-specific
+population count or bit scan extension is required.
+
 This covers reads of values already available to the program. Assigning to
 these accessors, variable bit ranges and use in module constant
 initializers are outside the native profile. Pointer dereference and MMIO

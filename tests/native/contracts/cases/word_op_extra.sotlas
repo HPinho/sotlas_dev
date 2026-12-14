@@ -1,0 +1,3 @@
+module word_op_extra;
+
+pub fn main_entry()->u32 { return swap_bytes::<u32>(1,2); }

@@ -1,0 +1,3 @@
+module word_op_overflow;
+
+pub fn main_entry()->u32 { let n:u8=reverse_bits::<u8>(256);return 0; }

@@ -1,0 +1,17 @@
+module word_op_wide;
+
+fn scan(x:u64)->u64 { return leading_zeros::<u64>(x)+trailing_zeros::<u64>(x); }
+pub fn main_entry()->u32 {
+    let all:u64=18446744073709551615;
+    let high:u64=9223372036854775808;
+    if scan(0)!=128 || scan(high)!=63 || scan(1)!=63 { return 1; }
+    if count_ones::<u64>(all)!=64 || count_zeros::<u64>(all)!=0 { return 2; }
+    if reverse_bits::<u64>(1)!=high || swap_bytes::<u64>(1)!=72057594037927936 { return 3; }
+    if rotate_left::<u64>(1,all)!=high || rotate_right::<u64>(1,65)!=high { return 4; }
+    if rotate_left::<u64>(high,64)!=high || rotate_right::<u64>(high,0)!=high { return 5; }
+    if leading_ones::<u32>(4026531840)!=4 || trailing_ones::<u32>(15)!=4 { return 6; }
+    if swap_bytes::<u32>(305419896)!=2018915346 || reverse_bits::<u32>(3)!=3221225472 { return 7; }
+    if rotate_right::<u16>(3,17)!=32769 || swap_bytes::<u16>(4660)!=13330 { return 8; }
+    if count_zeros::<u16>(255)!=8 || count_ones::<u16>(255)!=8 { return 9; }
+    return 0;
+}

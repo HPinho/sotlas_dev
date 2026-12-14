@@ -733,6 +733,17 @@ impl Sema {
                     || unsafe{(*(nodes+array.first_child)).int_value} != 0
                     || !self.ownership_pod_type(nodes,node_count,array.first_child,source,source_len,0) { return self.reject_node(node); }
             }
+            if node.kind==AstKind::ExprWordOp {
+                if node.first_child==0 || node.first_child>=node_count { return self.reject_node(node); }
+                let typ:AstNode=unsafe{*(nodes+node.first_child)};
+                if typ.kind!=AstKind::TypeRef || typ.int_value!=0
+                    || (!self.source_slice_equals(source,source_len,typ.str_offset,typ.str_len,"u8",2)
+                    && !self.source_slice_equals(source,source_len,typ.str_offset,typ.str_len,"u16",3)
+                    && !self.source_slice_equals(source,source_len,typ.str_offset,typ.str_len,"u32",3)
+                    && !self.source_slice_equals(source,source_len,typ.str_offset,typ.str_len,"u64",3)) {
+                    return self.reject_node(typ);
+                }
+            }
             if node.kind == AstKind::ExprBitAccess
                 && !self.check_native_bit_access(nodes,node_count,node,source,source_len) { return self.reject_node(node); }
             if node.kind == AstKind::ExprByteSlice
@@ -4056,6 +4067,7 @@ impl Sema {
             return 0;
         }
         let expression: AstNode = unsafe { *(nodes + expression_index) };
+        if expression.kind==AstKind::ExprWordOp { return expression.first_child; }
         if expression.kind == AstKind::ExprComptime {
             return self.infer_expression_type_ref(nodes,node_count,expression.first_child,source,source_len);
         }

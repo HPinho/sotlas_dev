@@ -1,0 +1,16 @@
+module word_op_propagate;
+
+enum R { Ok(u32), Err(u32) }
+static mut trace:u32=0;
+fn distance()->u32 { unsafe{trace+=1;}return 1; }
+fn apply(r:R)->R {
+    defer { unsafe{trace+=2;} }
+    return R::Ok(rotate_left::<u32>(r?,distance()));
+}
+pub fn main_entry()->u32 {
+    let R::Err(code)=apply(R::Err(7)) else { return 1; };
+    if code!=7 || unsafe{trace}!=2 { return 2; }
+    let R::Ok(value)=apply(R::Ok(21)) else { return 3; };
+    if value!=42 || unsafe{trace}!=5 { return 4; }
+    return 0;
+}

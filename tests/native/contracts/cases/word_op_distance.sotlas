@@ -1,0 +1,3 @@
+module word_op_distance;
+
+pub fn main_entry()->u32 { let n:u64=3;return rotate_left::<u32>(1,n); }

@@ -171,4 +171,6 @@ destinations, overlapping writes, compound operations, failure propagation,
 deferred stores and rejected type, ownership and arity mismatches.
 Post-test loops cover first entry, predicate polarity, short-circuiting,
 guarded patterns, nested jumps, cleanup, propagation and invalid scopes.
-The suite has 270 contracts.
+Word operations cover every byte value and byte rotation distance, wider
+boundary values, constant evaluation, operand order and error propagation.
+The suite has 284 contracts.

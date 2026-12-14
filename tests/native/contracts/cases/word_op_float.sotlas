@@ -1,0 +1,3 @@
+module word_op_float;
+
+pub fn main_entry()->u32 { let n:f32=reverse_bits::<f32>(1.0);return 0; }

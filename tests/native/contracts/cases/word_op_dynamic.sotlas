@@ -1,0 +1,4 @@
+module word_op_dynamic;
+
+fn read(x:u32)->u32 { return comptime (count_ones::<u32>(x)); }
+pub fn main_entry()->u32 { return read(1); }
