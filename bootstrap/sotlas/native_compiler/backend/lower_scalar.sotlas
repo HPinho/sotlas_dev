@@ -7783,6 +7783,7 @@ impl ScalarLowering {
                 if parent == function_index { return true; }
             }
             let is_loop: bool = node.kind == AstKind::WhileStmt;
+            if is_loop && (node.int_value==3 || node.int_value==4) { return true; }
             let is_branch: bool = node.kind == AstKind::IfStmt;
             let is_defer: bool = node.kind == AstKind::DeferStmt || node.kind == AstKind::MatchStmt || node.kind == AstKind::ExprMatch;
             // Only a standalone block introduces the extra lexical scope here.
@@ -10320,12 +10321,37 @@ impl ScalarLowering {
                 let header: u32 = self.cfg_reserve_block();
                 let loop_body: u32 = self.cfg_reserve_block();
                 let exit: u32 = self.cfg_reserve_block();
-                if header == 0 || loop_body == 0 || exit == 0 || !self.cfg_jump(header, index) { return self.reject(index); }
+                let post_test:bool=stmt.int_value==3 || stmt.int_value==4;
+                let mut entry:u32=header;
+                let mut natural:u32=exit;
+                if post_test {
+                    entry=loop_body;
+                    if body.next_sibling!=0 { natural=self.cfg_reserve_block(); }
+                }
+                if header == 0 || loop_body == 0 || exit == 0 || natural==0
+                    || !self.cfg_jump(entry, index) { return self.reject(index); }
                 self.cfg_begin(header);
-                if !self.cfg_test(condition_index, loop_body, exit, first_parameter, parameter_count, depth + 1) {
+                let mut yes:u32=loop_body;
+                let mut no:u32=natural;
+                if stmt.int_value==4 { yes=natural;no=loop_body; }
+                if !self.cfg_test(condition_index, yes, no, first_parameter, parameter_count, depth + 1) {
                     return self.reject(index);
                 }
                 let scope: usize = self.local_count;
+                // Only the predicate can reach this edge. Explicit break
+                // jumps directly to exit, bypassing the completion marker.
+                if natural!=exit {
+                    if body.next_sibling>=self.node_count { return self.reject(index); }
+                    let mark:AstNode=unsafe{*(self.nodes+body.next_sibling)};
+                    if mark.kind!=AstKind::Block || mark.next_sibling!=0 { return self.reject(index); }
+                    self.cfg_begin(natural);
+                    let saved_base:usize=self.loop_defer_base;
+                    self.loop_defer_base=self.defer_count;
+                    if !self.cfg_sequence(mark.first_child,return_type,first_parameter,parameter_count,
+                        exit,header,depth+1) || self.cfg_current!=0 { return self.reject(index); }
+                    self.loop_defer_base=saved_base;
+                    self.local_count=scope;
+                }
                 self.cfg_begin(loop_body);
                 let outer_loop_defer_base: usize = self.loop_defer_base;
                 self.loop_defer_base = self.defer_count;
@@ -10335,7 +10361,7 @@ impl ScalarLowering {
                 if self.cfg_current != 0 && !self.cfg_jump(header, index) { return self.reject(index); }
                 self.local_count = scope;
                 self.cfg_begin(exit);
-                if stmt.int_value == 2 {
+                if stmt.int_value == 2 || post_test {
                     let mut return_sem:Sema=Sema::new();
                     if return_sem.loop_body_returns(self.nodes,self.node_count,body_index)
                         && !self.cfg_jump(header,index) { return self.reject(index); }

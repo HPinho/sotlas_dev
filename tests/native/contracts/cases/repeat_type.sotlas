@@ -1,0 +1,3 @@
+module repeat_type;
+
+pub fn main_entry()->u32 { repeat { break; } until 1;return 0; }

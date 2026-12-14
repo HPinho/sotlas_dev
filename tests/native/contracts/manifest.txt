@@ -257,3 +257,15 @@ reject parallel_owners cases/parallel_owners.sotlas
 reject parallel_record_type cases/parallel_record_type.sotlas
 syntax parallel_short cases/parallel_short.sotlas
 syntax parallel_long cases/parallel_long.sotlas
+pass repeat_control cases/repeat_control.sotlas
+pass repeat_nested cases/repeat_nested.sotlas
+pass repeat_patterns cases/repeat_patterns.sotlas
+pass repeat_cleanup cases/repeat_cleanup.sotlas
+pass repeat_value cases/repeat_value.sotlas
+reject repeat_type cases/repeat_type.sotlas
+reject repeat_scope cases/repeat_scope.sotlas
+reject repeat_guard_scope cases/repeat_guard_scope.sotlas
+reject repeat_jump cases/repeat_jump.sotlas
+reject repeat_move cases/repeat_move.sotlas
+syntax repeat_missing cases/repeat_missing.sotlas
+syntax repeat_delimiter cases/repeat_delimiter.sotlas

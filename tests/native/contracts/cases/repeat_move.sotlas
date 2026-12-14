@@ -1,0 +1,9 @@
+module repeat_move;
+
+struct Owner { pub n:u32; }
+fn take(v:sole Owner)->bool { return v.n==0; }
+pub fn main_entry()->u32 {
+    let v:sole Owner=Owner{n:1};
+    repeat {} until take(v);
+    return 0;
+}

@@ -68,6 +68,21 @@ fn append_object_byte(
     return true;
 }
 
+// Emit fixed three-byte sequences with a single capacity check. Keeping
+// these together also reduces call relocations during native self-builds.
+fn append_object_triple(output:*mut u8, capacity:usize, length:&mut usize,
+    first:u8, second:u8, third:u8)->bool {
+    let offset:usize=*length;
+    if output==null || offset>capacity || capacity-offset<3 { return false; }
+    unsafe {
+        *(output+offset)=first;
+        *(output+offset+1)=second;
+        *(output+offset+2)=third;
+    }
+    *length=offset+3;
+    return true;
+}
+
 fn append_object_u32(
     output: *mut u8,
     capacity: usize,
@@ -122,9 +137,7 @@ fn append_object_slot_load_ptr(
     value_id: u32
 ) -> bool {
     if value_id == 0 || value_id > 536870911 { return false; }
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 139)
-        && append_object_byte(output, capacity, length, 141)
+    return append_object_triple(output, capacity, length, 72, 139, 141)
         && append_object_u32(output, capacity, length, 0 as u32 - value_id * 8);
 }
 
@@ -135,9 +148,7 @@ fn append_object_slot_load_ptr_rcx(
     value_id: u32
 ) -> bool {
     if value_id == 0 || value_id > 536870911 { return false; }
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 139)
-        && append_object_byte(output, capacity, length, 141)
+    return append_object_triple(output, capacity, length, 72, 139, 141)
         && append_object_u32(output, capacity, length, 0 as u32 - value_id * 8);
 }
 
@@ -148,9 +159,7 @@ fn append_object_slot_store64(
     value_id: u32
 ) -> bool {
     if value_id == 0 || value_id > 536870911 { return false; }
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 137)
-        && append_object_byte(output, capacity, length, 133)
+    return append_object_triple(output, capacity, length, 72, 137, 133)
         && append_object_u32(output, capacity, length, 0 as u32 - value_id * 8);
 }
 
@@ -160,9 +169,7 @@ fn append_object_lea_rbp(
     length: &mut usize,
     offset_from_rbp: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 141)
-        && append_object_byte(output, capacity, length, 133)
+    return append_object_triple(output, capacity, length, 72, 141, 133)
         && append_object_u32(output, capacity, length, 0 as u32 - offset_from_rbp);
 }
 
@@ -183,9 +190,7 @@ fn append_object_load_mem8(
     length: &mut usize,
     offset: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 15)
-        && append_object_byte(output, capacity, length, 182)
-        && append_object_byte(output, capacity, length, 129)
+    return append_object_triple(output, capacity, length, 15, 182, 129)
         && append_object_u32(output, capacity, length, offset);
 }
 
@@ -195,9 +200,7 @@ fn append_object_store_mem16(
     length: &mut usize,
     offset: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 102)
-        && append_object_byte(output, capacity, length, 137)
-        && append_object_byte(output, capacity, length, 129)
+    return append_object_triple(output, capacity, length, 102, 137, 129)
         && append_object_u32(output, capacity, length, offset);
 }
 
@@ -207,9 +210,7 @@ fn append_object_load_mem16(
     length: &mut usize,
     offset: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 15)
-        && append_object_byte(output, capacity, length, 183)
-        && append_object_byte(output, capacity, length, 129)
+    return append_object_triple(output, capacity, length, 15, 183, 129)
         && append_object_u32(output, capacity, length, offset);
 }
 
@@ -241,9 +242,7 @@ fn append_object_store_mem64(
     length: &mut usize,
     offset: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 137)
-        && append_object_byte(output, capacity, length, 129)
+    return append_object_triple(output, capacity, length, 72, 137, 129)
         && append_object_u32(output, capacity, length, offset);
 }
 
@@ -253,9 +252,7 @@ fn append_object_load_mem64(
     length: &mut usize,
     offset: u32
 ) -> bool {
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 139)
-        && append_object_byte(output, capacity, length, 129)
+    return append_object_triple(output, capacity, length, 72, 139, 129)
         && append_object_u32(output, capacity, length, offset);
 }
 
@@ -303,9 +300,7 @@ fn append_object_sysv_stack_parameter_store(
         || !object_scalar_type(type_tag) { return false; }
     let displacement: u32 = 16 + (parameter_index - 6) * 8;
     if object_type_is_64(type_tag) {
-        if !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 139)
-            || !append_object_byte(output, capacity, length, 133)
+        if !append_object_triple(output, capacity, length, 72, 139, 133)
             || !append_object_u32(output, capacity, length, displacement) {
             return false;
         }
@@ -445,9 +440,7 @@ pub fn emit_elf64_scalar_function_object(
         clear_index = clear_index + 1;
     }
     let mut code_length: usize = text_offset;
-    if !append_object_byte(output, capacity, &mut code_length, 85)
-        || !append_object_byte(output, capacity, &mut code_length, 72)
-        || !append_object_byte(output, capacity, &mut code_length, 137)
+    if !append_object_triple(output, capacity, &mut code_length, 85, 72, 137)
         || !append_object_byte(output, capacity, &mut code_length, 229) {
         return false;
     }
@@ -466,9 +459,7 @@ pub fn emit_elf64_scalar_function_object(
     let frame_slots: u32 = unsafe { (*target_module).value_count } + phi_scratch_slots;
     if frame_slots > 536870910 { return false; }
     let frame_size: u32 = (((frame_slots * 8) + 15) / 16) * 16;
-    if !append_object_byte(output, capacity, &mut code_length, 72)
-        || !append_object_byte(output, capacity, &mut code_length, 129)
-        || !append_object_byte(output, capacity, &mut code_length, 236)
+    if !append_object_triple(output, capacity, &mut code_length, 72, 129, 236)
         || !append_object_u32(output, capacity, &mut code_length, frame_size) {
         return false;
     }
@@ -595,9 +586,7 @@ pub fn emit_elf64_scalar_function_object(
                     || !append_object_byte(output, capacity, &mut code_length, 133) {
                     return false;
                 }
-            } else if !append_object_byte(output, capacity, &mut code_length, 15)
-                || !append_object_byte(output, capacity, &mut code_length, 175)
-                || !append_object_byte(output, capacity, &mut code_length, 133) {
+            } else if !append_object_triple(output, capacity, &mut code_length, 15, 175, 133) {
                 return false;
             }
             if !append_object_u32(
@@ -641,9 +630,7 @@ pub fn emit_elf64_scalar_function_object(
             else if instruction.immediate_bits == 90 { setcc = 151; }
             if !append_object_byte(output, capacity, &mut code_length, 15)
                 || !append_object_byte(output, capacity, &mut code_length, setcc)
-                || !append_object_byte(output, capacity, &mut code_length, 192)
-                || !append_object_byte(output, capacity, &mut code_length, 15)
-                || !append_object_byte(output, capacity, &mut code_length, 182)
+                || !append_object_triple(output, capacity, &mut code_length, 192, 15, 182)
                 || !append_object_byte(output, capacity, &mut code_length, 192)
                 || !append_object_slot_store(output, capacity, &mut code_length, instruction.result_value) {
                 return false;
@@ -691,12 +678,8 @@ pub fn emit_elf64_scalar_function_object(
                     if !append_object_byte(output, capacity, &mut code_length, 137)
                         || !append_object_byte(output, capacity, &mut code_length, 193) { return false; }
                 } else if argument_index == 4 {
-                    if !append_object_byte(output, capacity, &mut code_length, 65)
-                        || !append_object_byte(output, capacity, &mut code_length, 137)
-                        || !append_object_byte(output, capacity, &mut code_length, 192) { return false; }
-                } else if !append_object_byte(output, capacity, &mut code_length, 65)
-                    || !append_object_byte(output, capacity, &mut code_length, 137)
-                    || !append_object_byte(output, capacity, &mut code_length, 193) { return false; }
+                    if !append_object_triple(output, capacity, &mut code_length, 65, 137, 192) { return false; }
+                } else if !append_object_triple(output, capacity, &mut code_length, 65, 137, 193) { return false; }
                 argument_index = argument_index + 1;
             }
             if !append_object_byte(output, capacity, &mut code_length, 232) { return false; }
@@ -771,9 +754,7 @@ pub fn emit_elf64_scalar_function_object(
                 || (no_block.instruction_count != 0 && unsafe { (*(instructions + no_block.first_instruction)).opcode } == TargetOpcode::Phi)
                 || unsafe { (*(values + condition.value_id as usize - 1)).type_tag } != TargetTypeTag::Bool
                 || !append_object_slot_load(output, capacity, &mut code_length, condition.value_id)
-                || !append_object_byte(output, capacity, &mut code_length, 133)
-                || !append_object_byte(output, capacity, &mut code_length, 192)
-                || !append_object_byte(output, capacity, &mut code_length, 15)
+                || !append_object_triple(output, capacity, &mut code_length, 133, 192, 15)
                 || !append_object_byte(output, capacity, &mut code_length, 133) { return false; }
             branch_patch_offsets[branch_patch_count as usize] = code_length;
             branch_patch_targets[branch_patch_count as usize] = yes;
@@ -1679,9 +1660,7 @@ fn append_object_slot_load_rax64(
     value_id: u32
 ) -> bool {
     if value_id == 0 || value_id > 536870911 { return false; }
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 139)
-        && append_object_byte(output, capacity, length, 133)
+    return append_object_triple(output, capacity, length, 72, 139, 133)
         && append_object_u32(output, capacity, length, 0 as u32 - value_id * 8);
 }
 
@@ -1730,9 +1709,7 @@ fn append_object_rax_to_stack_argument(
     if argument_index < 6 || argument_index >= 24 { return false; }
     // mov qword ptr [rsp + disp32], rax; rsp still points at the
     // aligned outgoing-argument area until the call has returned.
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 137)
-        && append_object_byte(output, capacity, length, 132)
+    return append_object_triple(output, capacity, length, 72, 137, 132)
         && append_object_byte(output, capacity, length, 36)
         && append_object_u32(output, capacity, length, (argument_index - 6) * 8);
 }
@@ -1760,9 +1737,7 @@ fn append_object_atomic_address(output: *mut u8, capacity: usize, length: &mut u
         && append_object_byte(output,capacity,length,246)
         && append_object_byte(output,capacity,length,193)
         && append_object_byte(output,capacity,length,mask)
-        && append_object_byte(output,capacity,length,116)
-        && append_object_byte(output,capacity,length,2)
-        && append_object_byte(output,capacity,length,15)
+        && append_object_triple(output, capacity, length, 116, 2, 15)
         && append_object_byte(output,capacity,length,11);
 }
 
@@ -1890,32 +1865,20 @@ fn append_object_int_to_float(output: *mut u8, capacity: usize, length: &mut usi
     if object_type_is_64(source_type) && !object_signed_type(source_type) {
         // Unsigned values with bit 63 set: convert a half with a sticky low bit,
         // then double in the destination precision. Low values take direct CVT.
-        if !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 133)
-            || !append_object_byte(output, capacity, length, 192)
+        if !append_object_triple(output, capacity, length, 72, 133, 192)
             || !append_object_byte(output, capacity, length, 15)
             || !append_object_byte(output, capacity, length, 137) { return false; }
         let direct: usize = *length;
         if !append_object_u32(output, capacity, length, 0)
-            || !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 137)
-            || !append_object_byte(output, capacity, length, 193)
-            || !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 209)
-            || !append_object_byte(output, capacity, length, 232)
-            || !append_object_byte(output, capacity, length, 131)
-            || !append_object_byte(output, capacity, length, 225)
-            || !append_object_byte(output, capacity, length, 1)
-            || !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 9)
-            || !append_object_byte(output, capacity, length, 200)
+            || !append_object_triple(output, capacity, length, 72, 137, 193)
+            || !append_object_triple(output, capacity, length, 72, 209, 232)
+            || !append_object_triple(output, capacity, length, 131, 225, 1)
+            || !append_object_triple(output, capacity, length, 72, 9, 200)
             || !append_object_fp_convert(output, capacity, length, result_type, 42, true) { return false; }
         let mut prefix: u8 = 243;
         if result_type == TargetTypeTag::F64 { prefix = 242; }
         if !append_object_byte(output, capacity, length, prefix)
-            || !append_object_byte(output, capacity, length, 15)
-            || !append_object_byte(output, capacity, length, 88)
-            || !append_object_byte(output, capacity, length, 192)
+            || !append_object_triple(output, capacity, length, 15, 88, 192)
             || !append_object_byte(output, capacity, length, 233) { return false; }
         let done: usize = *length;
         if !append_object_u32(output, capacity, length, 0)
@@ -1935,13 +1898,9 @@ fn append_object_float_bound(output: *mut u8, capacity: usize, length: &mut usiz
         || !append_object_u64(output, capacity, length, bits)
         || !append_object_byte(output, capacity, length, 102)
         || (typ == TargetTypeTag::F64 && !append_object_byte(output, capacity, length, 72))
-        || !append_object_byte(output, capacity, length, 15)
-        || !append_object_byte(output, capacity, length, 110)
-        || !append_object_byte(output, capacity, length, 201)
+        || !append_object_triple(output, capacity, length, 15, 110, 201)
         || (typ == TargetTypeTag::F64 && !append_object_byte(output, capacity, length, 102))
-        || !append_object_byte(output, capacity, length, 15)
-        || !append_object_byte(output, capacity, length, 46)
-        || !append_object_byte(output, capacity, length, 193) { return false; }
+        || !append_object_triple(output, capacity, length, 15, 46, 193) { return false; }
     return true;
 }
 
@@ -1971,13 +1930,9 @@ fn append_object_float_to_int(output: *mut u8, capacity: usize, length: &mut usi
     let upper: u64 = (bias + upper_exponent) << fraction;
     if !append_object_float_bound(output, capacity, length, source_type, lower)
         || !append_object_byte(output, capacity, length, lower_condition)
-        || !append_object_byte(output, capacity, length, 2)
-        || !append_object_byte(output, capacity, length, 15)
-        || !append_object_byte(output, capacity, length, 11)
+        || !append_object_triple(output, capacity, length, 2, 15, 11)
         || !append_object_float_bound(output, capacity, length, source_type, upper)
-        || !append_object_byte(output, capacity, length, 114)
-        || !append_object_byte(output, capacity, length, 2)
-        || !append_object_byte(output, capacity, length, 15)
+        || !append_object_triple(output, capacity, length, 114, 2, 15)
         || !append_object_byte(output, capacity, length, 11) { return false; }
     if !is_signed && width == 64 {
         let high: u64 = (bias + 63) << fraction;
@@ -1989,16 +1944,12 @@ fn append_object_float_to_int(output: *mut u8, capacity: usize, length: &mut usi
         if source_type == TargetTypeTag::F64 { prefix = 242; }
         if !append_object_u32(output, capacity, length, 0)
             || !append_object_byte(output, capacity, length, prefix)
-            || !append_object_byte(output, capacity, length, 15)
-            || !append_object_byte(output, capacity, length, 92)
-            || !append_object_byte(output, capacity, length, 193)
+            || !append_object_triple(output, capacity, length, 15, 92, 193)
             || !append_object_fp_convert(output, capacity, length, source_type, 44, true)
             || !append_object_byte(output, capacity, length, 72)
             || !append_object_byte(output, capacity, length, 185)
             || !append_object_u64(output, capacity, length, 9223372036854775808)
-            || !append_object_byte(output, capacity, length, 72)
-            || !append_object_byte(output, capacity, length, 49)
-            || !append_object_byte(output, capacity, length, 200)
+            || !append_object_triple(output, capacity, length, 72, 49, 200)
             || !append_object_byte(output, capacity, length, 233) { return false; }
         let done: usize = *length;
         if !append_object_u32(output, capacity, length, 0)
@@ -2015,9 +1966,7 @@ fn append_object_float_compare(output: *mut u8, capacity: usize, length: &mut us
     left: u32, right: u32, typ: TargetTypeTag, predicate: u64) -> bool {
     if !append_object_float_slot(output, capacity, length, left, typ, 16)
         || (typ == TargetTypeTag::F64 && !append_object_byte(output, capacity, length, 102))
-        || !append_object_byte(output, capacity, length, 15)
-        || !append_object_byte(output, capacity, length, 46)
-        || !append_object_byte(output, capacity, length, 133)
+        || !append_object_triple(output, capacity, length, 15, 46, 133)
         || !append_object_u32(output, capacity, length, 0 as u32 - right * 8) { return false; }
     let mut condition: u8 = 147;
     if predicate == 86 { condition = 148; }
@@ -2039,9 +1988,7 @@ fn append_object_float_compare(output: *mut u8, capacity: usize, length: &mut us
             || !append_object_byte(output, capacity, length, combine)
             || !append_object_byte(output, capacity, length, 208) { return false; }
     }
-    return append_object_byte(output, capacity, length, 15)
-        && append_object_byte(output, capacity, length, 182)
-        && append_object_byte(output, capacity, length, 192);
+    return append_object_triple(output, capacity, length, 15, 182, 192);
 }
 
 // Assign each stack allocation a stable, non-overlapping range across all
@@ -2188,36 +2135,26 @@ fn object_function_value_bound(parameters: *const TargetParameter,
 // runtime and preserves all six SysV argument registers on Windows and Linux.
 fn append_object_prologue(output: *mut u8, capacity: usize,
     length: &mut usize, frame_size: u32) -> bool {
-    if !append_object_byte(output, capacity, length, 85)
-        || !append_object_byte(output, capacity, length, 72)
-        || !append_object_byte(output, capacity, length, 137)
+    if !append_object_triple(output, capacity, length, 85, 72, 137)
         || !append_object_byte(output, capacity, length, 229) { return false; }
     if frame_size > 4096 {
         // mov eax, size; sub rsp,4096; test byte [rsp],0; sub eax,4096;
         // cmp eax,4096; jae -23; sub rsp,rax.
         return append_object_byte(output, capacity, length, 184)
             && append_object_u32(output, capacity, length, frame_size)
-            && append_object_byte(output, capacity, length, 72)
-            && append_object_byte(output, capacity, length, 129)
-            && append_object_byte(output, capacity, length, 236)
+            && append_object_triple(output, capacity, length, 72, 129, 236)
             && append_object_u32(output, capacity, length, 4096)
-            && append_object_byte(output, capacity, length, 246)
-            && append_object_byte(output, capacity, length, 4)
-            && append_object_byte(output, capacity, length, 36)
+            && append_object_triple(output, capacity, length, 246, 4, 36)
             && append_object_byte(output, capacity, length, 0)
             && append_object_byte(output, capacity, length, 45)
             && append_object_u32(output, capacity, length, 4096)
             && append_object_byte(output, capacity, length, 61)
             && append_object_u32(output, capacity, length, 4096)
-            && append_object_byte(output, capacity, length, 115)
-            && append_object_byte(output, capacity, length, 233)
-            && append_object_byte(output, capacity, length, 72)
+            && append_object_triple(output, capacity, length, 115, 233, 72)
             && append_object_byte(output, capacity, length, 41)
             && append_object_byte(output, capacity, length, 196);
     }
-    return append_object_byte(output, capacity, length, 72)
-        && append_object_byte(output, capacity, length, 129)
-        && append_object_byte(output, capacity, length, 236)
+    return append_object_triple(output, capacity, length, 72, 129, 236)
         && append_object_u32(output, capacity, length, frame_size);
 }
 
@@ -2254,10 +2191,11 @@ fn darwin_process_entry_name(name: *const u8, length: usize) -> bool {
 @system
 // Object emission already uses module-global storage metadata. These bounded
 // scratch tables avoid inflating the native writer stack as the compiler grows.
-pub static mut g_object_call_offsets: [usize; 8192] = 0;
-pub static mut g_object_call_functions: [u32; 8192] = 0;
-pub static mut g_object_relocation_offsets: [usize; 12288] = 0;
-pub static mut g_object_relocation_symbols: [u32; 12288] = 0;
+// At most one relocation per call plus the 4096 data patches.
+pub static mut g_object_call_offsets: [usize; 16384] = 0;
+pub static mut g_object_call_functions: [u32; 16384] = 0;
+pub static mut g_object_relocation_offsets: [usize; 20480] = 0;
+pub static mut g_object_relocation_symbols: [u32; 20480] = 0;
 
 pub fn emit_elf64_module_object(
     source: *const u8,
@@ -2550,15 +2488,11 @@ pub fn emit_elf64_module_object(
                     if !append_object_atomic_address(output,capacity,&mut code,address.value_id-slot_base,typ) { return false; }
                     // RDX is the replacement, RAX is the comparison and observed value.
                     if !append_object_slot_load_typed(output,capacity,&mut code,after.value_id-slot_base,typ)
-                        || !append_object_byte(output,capacity,&mut code,72)
-                        || !append_object_byte(output,capacity,&mut code,137)
-                        || !append_object_byte(output,capacity,&mut code,194)
+                        || !append_object_triple(output, capacity, &mut code, 72, 137, 194)
                         || !append_object_slot_load_typed(output,capacity,&mut code,before.value_id-slot_base,typ)
                         || !append_object_byte(output,capacity,&mut code,240) { return false; }
                     if typ == TargetTypeTag::U64 && !append_object_byte(output,capacity,&mut code,72) { return false; }
-                    if !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,177)
-                        || !append_object_byte(output,capacity,&mut code,17)
+                    if !append_object_triple(output, capacity, &mut code, 15, 177, 17)
                         || !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,typ) { return false; }
                 } else if instruction.opcode == TargetOpcode::PulseFence {
                     if instruction.result_value != TARGET_VALUE_NONE || instruction.operand_count != 0
@@ -2574,12 +2508,8 @@ pub fn emit_elf64_module_object(
                     // SFENCE (0F AE F8), then MFENCE (0F AE F0), as in the C11 lowering.
                     if instruction.result_value != TARGET_VALUE_NONE || instruction.operand_count != 0
                         || instruction.type_tag != TargetTypeTag::Void
-                        || !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,174)
-                        || !append_object_byte(output,capacity,&mut code,248)
-                        || !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,174)
-                        || !append_object_byte(output,capacity,&mut code,240) { return false; }
+                        || !append_object_triple(output, capacity, &mut code, 15, 174, 248)
+                        || !append_object_triple(output, capacity, &mut code, 15, 174, 240) { return false; }
                 } else if instruction.opcode == TargetOpcode::Probe {
                     if instruction.result_value != TARGET_VALUE_NONE || instruction.operand_count != 1
                         || instruction.type_tag != TargetTypeTag::Bool { return false; }
@@ -2587,12 +2517,8 @@ pub fn emit_elf64_module_object(
                     // test al, al; jnz +2; ud2
                     if object_value_type(values,ir.value_count,condition.value_id) != TargetTypeTag::Bool
                         || !append_object_slot_load_typed(output,capacity,&mut code,condition.value_id-slot_base,TargetTypeTag::Bool)
-                        || !append_object_byte(output,capacity,&mut code,132)
-                        || !append_object_byte(output,capacity,&mut code,192)
-                        || !append_object_byte(output,capacity,&mut code,117)
-                        || !append_object_byte(output,capacity,&mut code,2)
-                        || !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,11) { return false; }
+                        || !append_object_triple(output, capacity, &mut code, 132, 192, 117)
+                        || !append_object_triple(output, capacity, &mut code, 2, 15, 11) { return false; }
                 } else if instruction.opcode == TargetOpcode::ByteSwap64 {
                     if instruction.operand_count != 1 || result_type != TargetTypeTag::U64
                         || instruction.type_tag != result_type { return false; }
@@ -2600,9 +2526,7 @@ pub fn emit_elf64_module_object(
                     if object_value_type(values,ir.value_count,operand.value_id) != result_type
                         || !append_object_slot_load_typed(output,capacity,&mut code,operand.value_id-slot_base,result_type)
                         // REX.W + 0F C8 encodes bswap rax.
-                        || !append_object_byte(output,capacity,&mut code,72)
-                        || !append_object_byte(output,capacity,&mut code,15)
-                        || !append_object_byte(output,capacity,&mut code,200)
+                        || !append_object_triple(output, capacity, &mut code, 72, 15, 200)
                         || !append_object_slot_store_typed(output,capacity,&mut code,instruction.result_value-slot_base,result_type) { return false; }
                 } else if instruction.opcode == TargetOpcode::FloatNeg {
                     if instruction.operand_count != 1 || !target_type_is_float(result_type)
@@ -2614,9 +2538,7 @@ pub fn emit_elf64_module_object(
                         if !append_object_byte(output, capacity, &mut code, 72)
                             || !append_object_byte(output, capacity, &mut code, 185)
                             || !append_object_u64(output, capacity, &mut code, 9223372036854775808)
-                            || !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 49)
-                            || !append_object_byte(output, capacity, &mut code, 200) { return false; }
+                            || !append_object_triple(output, capacity, &mut code, 72, 49, 200) { return false; }
                     } else if !append_object_byte(output, capacity, &mut code, 53)
                         || !append_object_u32(output, capacity, &mut code, 2147483648) { return false; }
                     if !append_object_slot_store_typed(output, capacity, &mut code,
@@ -2682,9 +2604,7 @@ pub fn emit_elf64_module_object(
                         // movsxd rax,eax preserves the signed value when i32
                         // widens; unsigned 32-bit sources remain zero-extended.
                         if source_type == TargetTypeTag::I8 || source_type == TargetTypeTag::I16 || source_type == TargetTypeTag::I32 {
-                            if !append_object_byte(output, capacity, &mut code, 72)
-                                || !append_object_byte(output, capacity, &mut code, 99)
-                                || !append_object_byte(output, capacity, &mut code, 192) { return false; }
+                            if !append_object_triple(output, capacity, &mut code, 72, 99, 192) { return false; }
                         }
                         if !append_object_slot_store64(
                             output, capacity, &mut code, instruction.result_value - slot_base
@@ -2745,52 +2665,36 @@ pub fn emit_elf64_module_object(
                             || !append_object_byte(output,capacity,&mut code,192) { return false; }
                     }
                     if index_type == TargetTypeTag::I32 {
-                        if !append_object_byte(output,capacity,&mut code,72)
-                            || !append_object_byte(output,capacity,&mut code,99)
-                            || !append_object_byte(output,capacity,&mut code,192) { return false; }
+                        if !append_object_triple(output, capacity, &mut code, 72, 99, 192) { return false; }
                     }
                     if stride == 2 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 1) {
                             return false;
                         }
                     } else if stride == 4 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 2) {
                             return false;
                         }
                     } else if stride == 8 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 3) {
                             return false;
                         }
                     } else if stride != 1 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 105)
-                            || !append_object_byte(output, capacity, &mut code, 192)
+                        if !append_object_triple(output, capacity, &mut code, 72, 105, 192)
                             || !append_object_u32(output, capacity, &mut code, stride) {
                             return false;
                         }
                     }
                     if subtract == 0 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 1)
-                            || !append_object_byte(output, capacity, &mut code, 200) {
+                        if !append_object_triple(output, capacity, &mut code, 72, 1, 200) {
                             return false;
                         }
                     } else {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 41)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 137)
-                            || !append_object_byte(output, capacity, &mut code, 200) {
+                        if !append_object_triple(output, capacity, &mut code, 72, 41, 193)
+                            || !append_object_triple(output, capacity, &mut code, 72, 137, 200) {
                             return false;
                         }
                     }
@@ -2840,36 +2744,26 @@ pub fn emit_elf64_module_object(
                         return false;
                     }
                     if stride == 2 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 1) {
                             return false;
                         }
                     } else if stride == 4 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 2) {
                             return false;
                         }
                     } else if stride == 8 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 193)
-                            || !append_object_byte(output, capacity, &mut code, 224)
+                        if !append_object_triple(output, capacity, &mut code, 72, 193, 224)
                             || !append_object_byte(output, capacity, &mut code, 3) {
                             return false;
                         }
                     } else if stride != 1 {
                         // imul rax,rax,imm32 handles complete record strides.
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 105)
-                            || !append_object_byte(output, capacity, &mut code, 192)
+                        if !append_object_triple(output, capacity, &mut code, 72, 105, 192)
                             || !append_object_u32(output, capacity, &mut code, stride) { return false; }
                     }
-                    if !append_object_byte(output, capacity, &mut code, 72)
-                        || !append_object_byte(output, capacity, &mut code, 1)
-                        || !append_object_byte(output, capacity, &mut code, 200)
+                    if !append_object_triple(output, capacity, &mut code, 72, 1, 200)
                         || !append_object_slot_store64(
                             output, capacity, &mut code, instruction.result_value - slot_base
                         ) {
@@ -2913,9 +2807,7 @@ pub fn emit_elf64_module_object(
                         if !append_object_byte(output, capacity, &mut code, 43)
                             || !append_object_byte(output, capacity, &mut code, 133) { return false; }
                     } else if instruction.opcode == TargetOpcode::Mul {
-                        if !append_object_byte(output, capacity, &mut code, 15)
-                            || !append_object_byte(output, capacity, &mut code, 175)
-                            || !append_object_byte(output, capacity, &mut code, 133) { return false; }
+                        if !append_object_triple(output, capacity, &mut code, 15, 175, 133) { return false; }
                     } else if instruction.opcode == TargetOpcode::BitAnd {
                         if !append_object_byte(output, capacity, &mut code, 35)
                             || !append_object_byte(output, capacity, &mut code, 133) { return false; }
@@ -2985,9 +2877,7 @@ pub fn emit_elf64_module_object(
                         || !append_object_byte(output, capacity, &mut code, 131)
                         || !append_object_byte(output, capacity, &mut code, 249)
                         || !append_object_byte(output, capacity, &mut code, width as u8)
-                        || !append_object_byte(output, capacity, &mut code, 114)
-                        || !append_object_byte(output, capacity, &mut code, 2)
-                        || !append_object_byte(output, capacity, &mut code, 15)
+                        || !append_object_triple(output, capacity, &mut code, 114, 2, 15)
                         || !append_object_byte(output, capacity, &mut code, 11) { return false; }
                     if narrow_shift {
                         let mut extension: u8 = 182 as u8;
@@ -3044,14 +2934,10 @@ pub fn emit_elf64_module_object(
                         if result_type == TargetTypeTag::I16 { minimum = 4294934528; }
                         if !append_object_byte(output, capacity, &mut code, 61)
                             || !append_object_u32(output, capacity, &mut code, minimum)
-                            || !append_object_byte(output, capacity, &mut code, 117)
-                            || !append_object_byte(output, capacity, &mut code, 14)
-                            || !append_object_byte(output, capacity, &mut code, 131)
+                            || !append_object_triple(output, capacity, &mut code, 117, 14, 131)
                             || !append_object_byte(output, capacity, &mut code, 189)
                             || !append_object_u32(output, capacity, &mut code, 0 as u32 - (right.value_id - slot_base) * 8)
-                            || !append_object_byte(output, capacity, &mut code, 255)
-                            || !append_object_byte(output, capacity, &mut code, 117)
-                            || !append_object_byte(output, capacity, &mut code, 5)
+                            || !append_object_triple(output, capacity, &mut code, 255, 117, 5)
                             || !append_object_byte(output, capacity, &mut code, 184)
                             || !append_object_u32(output, capacity, &mut code, 2147483648) { return false; }
                     }
@@ -3095,9 +2981,7 @@ pub fn emit_elf64_module_object(
                     }
                 } else if instruction.opcode == TargetOpcode::AllocStack {
                     if instruction.symbol.length > 0 {
-                        if !append_object_byte(output, capacity, &mut code, 72)
-                            || !append_object_byte(output, capacity, &mut code, 141)
-                            || !append_object_byte(output, capacity, &mut code, 5) {
+                        if !append_object_triple(output, capacity, &mut code, 72, 141, 5) {
                             return false;
                         }
                         let patch_offset: usize = code;
@@ -3215,9 +3099,7 @@ pub fn emit_elf64_module_object(
                     }
                     if !append_object_byte(output, capacity, &mut code, 15)
                         || !append_object_byte(output, capacity, &mut code, setcc)
-                        || !append_object_byte(output, capacity, &mut code, 192)
-                        || !append_object_byte(output, capacity, &mut code, 15)
-                        || !append_object_byte(output, capacity, &mut code, 182)
+                        || !append_object_triple(output, capacity, &mut code, 192, 15, 182)
                         || !append_object_byte(output, capacity, &mut code, 192)
                         || !append_object_slot_store_typed(output, capacity, &mut code, instruction.result_value - slot_base, instruction.type_tag) {
                         return false;
@@ -3323,27 +3205,19 @@ pub fn emit_elf64_module_object(
                                     || !append_object_u32(output,capacity,&mut code,571408385)
                                     || !append_object_u32(output,capacity,&mut code,112832)
                                     || !append_object_u32(output,capacity,&mut code,48955392)
-                                    || !append_object_byte(output,capacity,&mut code,49)
-                                    || !append_object_byte(output,capacity,&mut code,192)
-                                    || !append_object_byte(output,capacity,&mut code,91) { return false; }
+                                    || !append_object_triple(output, capacity, &mut code, 49, 192, 91) { return false; }
                             }
                         } else if operation>=36 {
                             // IRQ save returns the original RFLAGS with IF disabled.
                             if operation==36 {
-                                if !append_object_byte(output,capacity,&mut code,156)
-                                    || !append_object_byte(output,capacity,&mut code,88)
-                                    || !append_object_byte(output,capacity,&mut code,250) { return false; }
+                                if !append_object_triple(output, capacity, &mut code, 156, 88, 250) { return false; }
                             } else {
                                 if operation==37 && !append_object_byte(output,capacity,&mut code,251) { return false; }
-                                if operation==38 && (!append_object_byte(output,capacity,&mut code,15)
-                                    || !append_object_byte(output,capacity,&mut code,1)
-                                    || !append_object_byte(output,capacity,&mut code,24)) { return false; }
+                                if operation==38 && (!append_object_triple(output, capacity, &mut code, 15, 1, 24)) { return false; }
                                 if operation==39 && !append_object_byte(output,capacity,&mut code,204) { return false; }
                                 if operation==40 && (!append_object_byte(output,capacity,&mut code,142)
                                     || !append_object_byte(output,capacity,&mut code,216)) { return false; }
-                                if operation==41 && (!append_object_byte(output,capacity,&mut code,251)
-                                    || !append_object_byte(output,capacity,&mut code,244)
-                                    || !append_object_byte(output,capacity,&mut code,250)) { return false; }
+                                if operation==41 && (!append_object_triple(output, capacity, &mut code, 251, 244, 250)) { return false; }
                                 if !append_object_byte(output,capacity,&mut code,49)
                                     || !append_object_byte(output,capacity,&mut code,192) { return false; }
                             }
@@ -3410,9 +3284,7 @@ pub fn emit_elf64_module_object(
                     // the negative-error contract used by the native drivers.
                     // jnc +3; neg rax. Nothing may clobber flags before jnc.
                     if darwin {
-                        if !append_object_byte(output, capacity, &mut code, 115)
-                            || !append_object_byte(output, capacity, &mut code, 3)
-                            || !append_object_byte(output, capacity, &mut code, 72)
+                        if !append_object_triple(output, capacity, &mut code, 115, 3, 72)
                             || !append_object_byte(output, capacity, &mut code, 247)
                             || !append_object_byte(output, capacity, &mut code, 216) { return false; }
                     }
@@ -3422,7 +3294,7 @@ pub fn emit_elf64_module_object(
                     let callee_index: u32 = object_find_function(
                         source, source_len, functions, ir.function_count, instruction.symbol
                     );
-                    if callee_index >= ir.function_count || call_patch_count >= 8192 { return false; }
+                    if callee_index >= ir.function_count || call_patch_count >= 16384 { return false; }
                     let callee: TargetFunction = unsafe { *(functions + callee_index) };
                     if callee.parameter_count != instruction.operand_count || instruction.operand_count > 24 { return false; }
                     if callee.return_type == TargetTypeTag::Void {
@@ -3503,9 +3375,7 @@ pub fn emit_elf64_module_object(
                     if yes >= function.block_count || no >= function.block_count
                         || object_value_type(values, ir.value_count, condition.value_id) != TargetTypeTag::Bool
                         || !append_object_slot_load(output, capacity, &mut code, condition.value_id - slot_base)
-                        || !append_object_byte(output, capacity, &mut code, 133)
-                        || !append_object_byte(output, capacity, &mut code, 192)
-                        || !append_object_byte(output, capacity, &mut code, 15)
+                        || !append_object_triple(output, capacity, &mut code, 133, 192, 15)
                         || !append_object_byte(output, capacity, &mut code, 132) {
                         return false;
                     }
@@ -3679,7 +3549,7 @@ pub fn emit_elf64_module_object(
                     b_idx = b_idx + 1;
                 }
             }
-            if sym_num != 0 && relocation_count < 12288 {
+            if sym_num != 0 && relocation_count < 20480 {
                 unsafe { g_object_relocation_offsets[relocation_count as usize] = p_off - text_offset; }
                 unsafe { g_object_relocation_symbols[relocation_count as usize] = sym_num; }
                 relocation_count = relocation_count + 1;
@@ -5130,29 +5000,17 @@ pub fn link_macho64_objects(bytes: *const u8, offsets: *const usize,
     // Static XNU startup begins at argc and argv; capture before aligning rsp.
     // The dyld-only extra Mach header word is absent in this static profile.
     if process_entry {
-        if !append_object_byte(output, capacity, &mut code, 72)
-            || !append_object_byte(output, capacity, &mut code, 139)
-            || !append_object_byte(output, capacity, &mut code, 60)
-            || !append_object_byte(output, capacity, &mut code, 36)
-            || !append_object_byte(output, capacity, &mut code, 72)
-            || !append_object_byte(output, capacity, &mut code, 141)
-            || !append_object_byte(output, capacity, &mut code, 116)
-            || !append_object_byte(output, capacity, &mut code, 36)
-            || !append_object_byte(output, capacity, &mut code, 8) { return false; }
+        if !append_object_triple(output, capacity, &mut code, 72, 139, 60)
+            || !append_object_triple(output, capacity, &mut code, 36, 72, 141)
+            || !append_object_triple(output, capacity, &mut code, 116, 36, 8) { return false; }
     }
-    if !append_object_byte(output, capacity, &mut code, 72)
-        || !append_object_byte(output, capacity, &mut code, 131)
-        || !append_object_byte(output, capacity, &mut code, 228)
+    if !append_object_triple(output, capacity, &mut code, 72, 131, 228)
         || !append_object_byte(output, capacity, &mut code, 240)
         || !append_object_byte(output, capacity, &mut code, 232)
         || !append_object_u32(output, capacity, &mut code, relative as u32)
-        || !append_object_byte(output, capacity, &mut code, 137)
-        || !append_object_byte(output, capacity, &mut code, 199)
-        || !append_object_byte(output, capacity, &mut code, 184)
+        || !append_object_triple(output, capacity, &mut code, 137, 199, 184)
         || !append_object_u32(output, capacity, &mut code, 33554433)
-        || !append_object_byte(output, capacity, &mut code, 15)
-        || !append_object_byte(output, capacity, &mut code, 5)
-        || !append_object_byte(output, capacity, &mut code, 15)
+        || !append_object_triple(output, capacity, &mut code, 15, 5, 15)
         || !append_object_byte(output, capacity, &mut code, 11) { return false; }
     unsafe { *output_length = start_file + 4096; }
     return true;

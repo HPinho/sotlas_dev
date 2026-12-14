@@ -4689,7 +4689,7 @@ impl Sema {
             if statement.kind == AstKind::IfStmt || statement.kind == AstKind::MatchStmt
                 || statement.kind == AstKind::UnsafeBlock || statement.kind == AstKind::GateStmt
                 || statement.kind == AstKind::QuenchStmt
-                || (statement.kind == AstKind::WhileStmt && statement.int_value == 2) {
+                || (statement.kind == AstKind::WhileStmt && statement.int_value >= 2 && statement.int_value <= 4) {
                 if self.statement_returns_value(nodes, node_count, statement_index) {
                     return true;
                 }
@@ -4764,7 +4764,7 @@ impl Sema {
         if statement.kind == AstKind::ReturnStmt {
             return true;
         }
-        if statement.kind == AstKind::WhileStmt && statement.int_value == 2 {
+        if statement.kind == AstKind::WhileStmt && statement.int_value >= 2 && statement.int_value <= 4 {
             let condition:usize=statement.first_child;
             if condition == 0 || condition >= node_count { return false; }
             return self.loop_body_returns(nodes,node_count,unsafe{(*(nodes+condition)).next_sibling});

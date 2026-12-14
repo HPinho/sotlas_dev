@@ -1,0 +1,20 @@
+module repeat_nested;
+
+pub fn main_entry()->u32 {
+    let mut repeat:u32=0;
+    let mut until:u32=0;
+    repeat {
+        repeat+=1;
+        if repeat>4 { return 1; }
+        repeat {
+            until+=1;
+            if until>10 { return 2; }
+        } until until%2==0 else {
+            if repeat==3 { break; }
+            continue;
+        }
+        return 3;
+    } while repeat<4 else { return 4; }
+    if repeat!=3 || until!=6 { return 5; }
+    return 0;
+}

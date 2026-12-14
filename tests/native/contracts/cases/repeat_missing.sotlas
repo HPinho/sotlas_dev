@@ -1,0 +1,3 @@
+module repeat_missing;
+
+pub fn main_entry()->u32 { repeat { break; }return 0; }

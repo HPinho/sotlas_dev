@@ -1,0 +1,19 @@
+module repeat_cleanup;
+
+enum Work { Ok(bool), Err(u32) }
+static mut trace:u32=0;
+fn mark(n:u32)->void { unsafe{trace=trace*10+n;} }
+fn failed()->Work { mark(3);return Work::Err(7); }
+fn work()->Work {
+    defer mark(4);
+    repeat {
+        defer mark(2);
+        defer mark(1);
+    } until failed()? else { mark(9); }
+    return Work::Ok(false);
+}
+pub fn main_entry()->u32 {
+    let Work::Err(n)=work() else { return 1; };
+    if n!=7 || unsafe{trace}!=1234 { return 2; }
+    return 0;
+}

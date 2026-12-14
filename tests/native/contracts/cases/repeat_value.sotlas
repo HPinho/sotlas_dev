@@ -1,0 +1,12 @@
+module repeat_value;
+
+fn run(enabled:bool)->u32 {
+    return match enabled {
+        true=>{let mut n:u32=0;repeat { n+=1;if n>3 { return 0; } } while n<3;n},
+        false=>0
+    };
+}
+pub fn main_entry()->u32 {
+    if run(true)!=3 || run(false)!=0 { return 1; }
+    return 0;
+}

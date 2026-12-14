@@ -91,6 +91,8 @@ pub fn native_atomic_update(kind: AstKind) -> bool {
 pub struct AstNode {
     pub kind: AstKind;
     pub span: Span;
+    // WhileStmt: 0 pre-test, 1 range, 2 unconditional, 3 repeat-while,
+    // 4 repeat-until. Post-test loops may have a third, natural-exit block.
     pub int_value: i64;
     // EnumVariant: zero means implicit/legacy tag. For a payload variant,
     // a positive value identifies its explicit integer-literal tag node.

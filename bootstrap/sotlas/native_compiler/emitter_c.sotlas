@@ -2801,7 +2801,7 @@ impl CEmitter {
             return false;
         }
         let node: AstNode = unsafe { *(self.nodes + index) };
-        if node.kind != AstKind::WhileStmt {
+        if node.kind != AstKind::WhileStmt || node.int_value==3 || node.int_value==4 {
             return false;
         }
 

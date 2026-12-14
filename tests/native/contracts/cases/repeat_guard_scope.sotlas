@@ -1,0 +1,8 @@
+module repeat_guard_scope;
+
+enum V { A(u32), B }
+pub fn main_entry()->u32 {
+    let v:V=V::A(42);
+    repeat {} until let V::A(n)=v if n==42;
+    return n;
+}

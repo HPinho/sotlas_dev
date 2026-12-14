@@ -26,6 +26,30 @@ the subject. Nested loops retain their own jump targets; an `if let` does not
 introduce a loop target. A `?` operand can return before a new iteration starts.
 Lexical defers execute in LIFO order on all supported structured exits.
 
+## Post-test loops
+
+The native compiler accepts `repeat { BODY } while CONDITION;` and
+`repeat { BODY } until CONDITION;`. The body executes before the first
+test. A true condition repeats a `while` loop and ends an `until` loop.
+Both words `repeat` and `until` remain available as ordinary identifiers
+outside the loop syntax.
+
+Replace the final semicolon with `else { COMPLETION }` to handle natural
+termination. The completion block belongs to the enclosing scope. A
+`break` skips the test and completion. A `continue` runs the current
+iteration's deferred cleanup and then evaluates the test. A return or
+propagated error skips completion and runs the applicable cleanup.
+
+Either test may use `let PATTERN = SUBJECT` with an optional `if GUARD`.
+Each test evaluates its subject once. A matching pattern with a passing
+guard counts as true. Captures are available in the guard only. Locals
+declared inside the body are out of scope by the time the test runs.
+The existing loop ownership checks apply to the backedge and predicate.
+
+The native backend branches directly to the body on entry and routes
+subsequent iterations through the test. The legacy C emitter rejects
+these forms.
+
 ## Destructuring declarations
 
 Use `let PATTERN = SUBJECT;` for an exhaustive array, record or qualified

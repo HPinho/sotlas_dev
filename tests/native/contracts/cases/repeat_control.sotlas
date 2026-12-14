@@ -1,0 +1,20 @@
+module repeat_control;
+
+static mut trace:u32=0;
+fn log(n:u32)->void { unsafe{trace=trace*10+n;} }
+fn check(n:u32)->bool { log(2);return n<2; }
+fn early()->u32 { repeat { return 42; } while check(0); }
+pub fn main_entry()->u32 {
+    let mut i:u32=0;
+    repeat {
+        i+=1;
+        defer log(1);
+        if i>2 { return 1; }
+        continue;
+    } while check(i) else { log(3); }
+    if unsafe{trace}!=12123 || early()!=42 { return 2; }
+    repeat { log(4); } until true || check(0);
+    repeat { log(5);break; } until check(0) else { log(9); }
+    if unsafe{trace}!=1212345 { return 3; }
+    return 0;
+}

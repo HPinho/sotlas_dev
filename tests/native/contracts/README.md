@@ -169,4 +169,6 @@ guarded bindings, scope, propagation, loop jumps, ownership and cleanup.
 Simultaneous assignment covers rotations, scalar and record swaps, indexed
 destinations, overlapping writes, compound operations, failure propagation,
 deferred stores and rejected type, ownership and arity mismatches.
-The suite has 258 contracts.
+Post-test loops cover first entry, predicate polarity, short-circuiting,
+guarded patterns, nested jumps, cleanup, propagation and invalid scopes.
+The suite has 270 contracts.

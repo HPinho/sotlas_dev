@@ -1,0 +1,3 @@
+module repeat_scope;
+
+pub fn main_entry()->u32 { repeat { let done:bool=true; } until done;return 0; }

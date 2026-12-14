@@ -1166,8 +1166,75 @@ impl Parser {
         return true;
     }
 
+    pub fn starts_repeat(self:&Self)->bool {
+        return self.match_token(TokenKind::Ident) && self.cursor+1<self.token_count
+            && unsafe{(*(self.tokens+self.cursor+1)).kind}==TokenKind::OpenBrace
+            && self.token_word(self.current(),"repeat",6);
+    }
+
+    // Match predicates produce a boolean. Captures are scoped to the guard,
+    // never to the body that ran before the subject was evaluated.
+    pub fn repeat_pattern(mut self:&mut Self)->usize {
+        let keyword:Token=self.advance();
+        let pattern:usize=self.parse_match_pattern(0);
+        if pattern==0 || !self.match_token(TokenKind::Equal) { self.reject_current();return 0; }
+        self.advance();
+        let subject:usize=self.parse_expression();
+        if subject==0 { self.reject_current();return 0; }
+        let choice:usize=self.alloc_node(AstKind::ExprMatch,keyword.span);
+        let selected:usize=self.alloc_node(AstKind::MatchArm,keyword.span);
+        let fallback:usize=self.alloc_node(AstKind::MatchArm,keyword.span);
+        let wildcard:usize=self.alloc_node(AstKind::PatternWildcard,keyword.span);
+        let mut equal:Token=keyword;equal.kind=TokenKind::EqEq;
+        let yes:usize=self.make_binary(self.generated_integer(keyword.span,0),equal,self.generated_integer(keyword.span,0));
+        let no:usize=self.make_binary(self.generated_integer(keyword.span,0),equal,self.generated_integer(keyword.span,1));
+        if !self.append_child(selected,pattern) || !self.append_child(selected,yes)
+            || !self.append_child(fallback,wildcard) || !self.append_child(fallback,no)
+            || !self.append_child(choice,subject) || !self.append_child(choice,selected)
+            || !self.append_child(choice,fallback) { return 0; }
+        if self.match_token(TokenKind::KwIf) {
+            self.advance();
+            let guard:usize=self.parse_expression();
+            if guard==0 || !self.append_child(selected,guard) { self.reject_current();return 0; }
+            unsafe{(*(self.nodes+selected)).int_value=1;}
+        }
+        if !self.expand_match_patterns(choice) { return 0; }
+        return choice;
+    }
+
+    pub fn repeat_statement(mut self:&mut Self)->usize {
+        let keyword:Token=self.advance();
+        let body:usize=self.parse_block();
+        if body==0 { return 0; }
+        let until:bool=self.match_token(TokenKind::Ident) && self.token_word(self.current(),"until",5);
+        if !until && !self.match_token(TokenKind::KwWhile) { self.reject_current();return 0; }
+        self.advance();
+        let mut predicate:usize=0;
+        if self.match_token(TokenKind::KwLet) { predicate=self.repeat_pattern(); }
+        else { predicate=self.parse_expression(); }
+        if predicate==0 { self.reject_current();return 0; }
+        let statement:usize=self.alloc_node(AstKind::WhileStmt,keyword.span);
+        if !self.append_child(statement,predicate) || !self.append_child(statement,body) { return 0; }
+        unsafe{
+            (*(self.nodes+statement)).int_value=3;
+            if until { (*(self.nodes+statement)).int_value=4; }
+        }
+        if self.match_token(TokenKind::KwElse) {
+            let marker:Token=self.advance();
+            if !self.match_token(TokenKind::OpenBrace) { self.reject_current();return 0; }
+            let completion:usize=self.parse_block();
+            let natural:usize=self.alloc_node(AstKind::Block,marker.span);
+            if completion==0 || !self.append_child(statement,natural) { return 0; }
+            return self.loop_completion(statement,natural,marker,completion);
+        }
+        self.expect(TokenKind::SemiColon);
+        if self.error_count!=0 { return 0; }
+        return statement;
+    }
+
     pub fn parse_statement(mut self: &mut Self) -> usize {
         let tok: Token = self.current();
+        if self.starts_repeat() { return self.repeat_statement(); }
         if tok.kind == TokenKind::OpenBrace { return self.parse_block(); }
         if tok.kind == TokenKind::KwPulse {
             self.advance();
@@ -2167,7 +2234,7 @@ impl Parser {
             }
             let token: Token = self.current();
             let mut statement: usize = 0;
-            if token.kind == TokenKind::KwLet || token.kind == TokenKind::KwVar
+            if self.starts_repeat() || token.kind == TokenKind::KwLet || token.kind == TokenKind::KwVar
                 || token.kind == TokenKind::KwIf || token.kind == TokenKind::KwLoop
                 || token.kind == TokenKind::KwWhile || token.kind == TokenKind::KwFor
                 || token.kind == TokenKind::KwDefer || token.kind == TokenKind::KwReturn

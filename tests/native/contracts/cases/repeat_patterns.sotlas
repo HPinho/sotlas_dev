@@ -1,0 +1,20 @@
+module repeat_patterns;
+
+enum Item { End, A(u32), B(u32) }
+static mut reads:u32=0;
+fn read(n:u32)->Item {
+    unsafe{reads+=1;}
+    if n==1 { return Item::End; }
+    if n==2 { return Item::A(n); }
+    return Item::B(n);
+}
+pub fn main_entry()->u32 {
+    let mut n:u32=0;
+    repeat { n+=1;if n>4 { return 1; } }
+    until let Item::A(x) | Item::B(x)=read(n) if x>2 else { n+=1; }
+    if n!=4 || unsafe{reads}!=3 { return 2; }
+    repeat { n-=1;if n==0 { return 3; } }
+    while let Item::B(x)=read(n) if x==3;
+    if n!=2 || unsafe{reads}!=5 { return 4; }
+    return 0;
+}
