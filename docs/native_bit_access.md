@@ -64,6 +64,35 @@ constants, static initializers and `comptime` use the same operations within
 the constant evaluator's existing 128-instruction limit. No CPU-specific
 population count or bit scan extension is required.
 
+## Unsigned arithmetic and overflow
+
+The native compiler accepts the following binary operations with the
+same explicit width syntax. Both arguments and the result use the selected
+unsigned type. The compiler evaluates the left argument first, then the
+right, once each. An error propagated by the left argument skips the right.
+
+| Operation | Result for a word of width W |
+| --- | --- |
+| `add_carry` | One if the sum exceeds the largest word, otherwise zero |
+| `sub_borrow` | One if the first operand is smaller than the second, otherwise zero |
+| `mul_high` | Upper W bits of the full 2W-bit product |
+| `saturating_add`, `saturating_mul` | Exact result capped at the largest word |
+| `saturating_sub` | Difference with a lower bound of zero |
+| `strict_add`, `strict_sub`, `strict_mul` | Exact result or a failed arithmetic guard |
+| `midpoint`, `midpoint_ceil` | Mean rounded down or up, even when the sum exceeds one word |
+| `abs_diff` | Unsigned distance between the operands in either order |
+
+An evaluated strict overflow rejects a constant initializer or `comptime`
+expression. At runtime the generated guard traps before a wrapped result
+can be used. A trap terminates execution and does not run deferred cleanup.
+Use saturation for a bounded result or inspect the carry, borrow or high
+word when the caller needs to recover.
+
+For a 64-bit product the compiler multiplies 32-bit halves and combines the
+partial products and carries. This exposes the high half of a 128-bit product
+without requiring a 128-bit type. Existing arithmetic operators keep their
+usual behavior.
+
 This covers reads of values already available to the program. Assigning to
 these accessors, variable bit ranges and use in module constant
 initializers are outside the native profile. Pointer dereference and MMIO

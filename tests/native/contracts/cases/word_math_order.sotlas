@@ -1,0 +1,17 @@
+module word_math_order;
+
+static mut trace:u32=0;
+fn mark(n:u32)->u32 { unsafe{trace=trace*10+n;}return n; }
+enum R { Ok(u32), Err(u32) }
+fn run(input:R)->R {
+    return R::Ok(strict_mul::<u32>(input?,mark(7)));
+}
+pub fn main_entry()->u32 {
+    let a=saturating_mul::<u32>(mark(2),mark(3));
+    if a!=6 || unsafe{trace}!=23 { return 1; }
+    let R::Err(code)=run(R::Err(9)) else { return 2; };
+    if code!=9 || unsafe{trace}!=23 { return 3; }
+    let R::Ok(answer)=run(R::Ok(a)) else { return 4; };
+    if answer!=42 || unsafe{trace}!=237 { return 5; }
+    return 0;
+}

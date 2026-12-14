@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1496](https://github.com/HPinho/sotlas_dev/actions/runs/49341134024)
-passed for `fb6d08e46eb625973f4e42f2e86b1f0acd850399`.
+[CI #1498](https://github.com/HPinho/sotlas_dev/actions/runs/49381235599)
+passed for `3f5cd273e10da3436e0bc5c039c9dbdbffb1d562`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -63,6 +63,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Simultaneous assignment | Swap scalars and POD records, update fields and indexed elements together, and propagate errors before pending stores. See [evaluation order](native_numeric_projection.md#simultaneous-assignment). |
 | Post-test loops | Run a body before testing a boolean or guarded pattern with `repeat`, `while` and `until`. The optional completion block distinguishes natural termination from a break. See [post-test loops](native_pattern_control.md#post-test-loops). |
 | Fixed-width word operations | Count bits and runs, reverse bits, swap bytes and rotate unsigned words from 8 to 64 bits in constants and runtime expressions. See [word operations](native_bit_access.md#fixed-width-word-operations). |
+| Unsigned arithmetic | Choose saturating or strict arithmetic, extract carries, borrows and high products, and compute overflow-safe means and distances. See [overflow rules](native_bit_access.md#unsigned-arithmetic-and-overflow). |
 | Array results (SV8.92) | Select bounded POD arrays into typed locals or declared inline fields/payloads; preserve independent copies, branch evaluation and pre-defer result capture |
 | Internal array ABI (SV8.93) | Pass and return bounded POD arrays by value, with independent parameter copies, recursion, stack arguments, pre-defer returns and direct returned-array match subjects; foreign/separate-object signatures remain unsupported |
 | Owned array ABI and resource batches (SV8.94) | Transfer exclusive POD arrays, forward no-escape borrows and reserve deferred observers; preflight collective resource claims and transfer lexical suffixes without refcount changes |

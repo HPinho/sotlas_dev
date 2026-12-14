@@ -2825,6 +2825,18 @@ impl Parser {
         if self.token_word(name,"swap_bytes",10) { return 8; }
         if self.token_word(name,"rotate_left",11) { return 9; }
         if self.token_word(name,"rotate_right",12) { return 10; }
+        if self.token_word(name,"add_carry",9) { return 11; }
+        if self.token_word(name,"sub_borrow",10) { return 12; }
+        if self.token_word(name,"mul_high",8) { return 13; }
+        if self.token_word(name,"saturating_add",14) { return 14; }
+        if self.token_word(name,"saturating_sub",14) { return 15; }
+        if self.token_word(name,"saturating_mul",14) { return 16; }
+        if self.token_word(name,"strict_add",10) { return 17; }
+        if self.token_word(name,"strict_sub",10) { return 18; }
+        if self.token_word(name,"strict_mul",10) { return 19; }
+        if self.token_word(name,"midpoint",8) { return 20; }
+        if self.token_word(name,"midpoint_ceil",13) { return 21; }
+        if self.token_word(name,"abs_diff",8) { return 22; }
         return 0;
     }
 
@@ -2840,10 +2852,10 @@ impl Parser {
         unsafe{(*(self.nodes+node)).int_value=operation;}
         let value:usize=self.parse_expression();
         if !self.append_child(node,value) { self.reject_current();return 0; }
-        if operation==9 || operation==10 {
+        if operation>=9 {
             self.expect(TokenKind::Comma);
-            let distance:usize=self.parse_expression();
-            if !self.append_child(node,distance) { self.reject_current();return 0; }
+            let right:usize=self.parse_expression();
+            if !self.append_child(node,right) { self.reject_current();return 0; }
         }
         self.expect(TokenKind::CloseParen);
         if self.error_count!=0 { return 0; }

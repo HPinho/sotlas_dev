@@ -1,0 +1,4 @@
+module word_math_trap_add;
+
+fn add(a:u32)->u32 { return strict_add::<u32>(a,1); }
+pub fn main_entry()->u32 { return add(4294967295); }

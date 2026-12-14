@@ -1,0 +1,35 @@
+module word_math_exhaustive;
+
+pub fn main_entry()->u32 {
+    for i in 0..256 {
+        for j in 0..256 {
+            let a:u8=i as u8;
+            let b:u8=j as u8;
+            let sum:u32=i+j;
+            let product:u32=i*j;
+            let mut diff:u32=0;
+            if i>=j { diff=i-j; } else { diff=j-i; }
+            if (add_carry::<u8>(a,b) as u32)!=sum/256 { return 1; }
+            let borrow:u8=sub_borrow::<u8>(a,b);
+            if i<j { if borrow!=1 { return 2; } }
+            else if borrow!=0 { return 2; }
+            if (mul_high::<u8>(a,b) as u32)!=product/256 { return 3; }
+            if (midpoint::<u8>(a,b) as u32)!=sum/2 { return 4; }
+            if (midpoint_ceil::<u8>(a,b) as u32)!=(sum+1)/2 { return 5; }
+            if (abs_diff::<u8>(a,b) as u32)!=diff { return 6; }
+            let sa:u8=saturating_add::<u8>(a,b);
+            let ss:u8=saturating_sub::<u8>(a,b);
+            let sm:u8=saturating_mul::<u8>(a,b);
+            if sum<=255 {
+                if (sa as u32)!=sum || strict_add::<u8>(a,b)!=sa { return 7; }
+            } else if sa!=255 { return 8; }
+            if i>=j {
+                if (ss as u32)!=diff || strict_sub::<u8>(a,b)!=ss { return 9; }
+            } else if ss!=0 { return 10; }
+            if product<=255 {
+                if (sm as u32)!=product || strict_mul::<u8>(a,b)!=sm { return 11; }
+            } else if sm!=255 { return 12; }
+        }
+    }
+    return 0;
+}

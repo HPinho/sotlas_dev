@@ -1,0 +1,4 @@
+module word_math_trap_sub;
+
+fn sub(a:u8)->u8 { return strict_sub::<u8>(a,1); }
+pub fn main_entry()->u32 { return sub(0) as u32; }

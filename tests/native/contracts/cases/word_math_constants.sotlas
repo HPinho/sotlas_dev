@@ -1,0 +1,12 @@
+module word_math_constants;
+
+const HIGH:u64=mul_high::<u64>(18446744073709551615,18446744073709551615);
+const LIMIT:u8=saturating_add::<u8>(250,10);
+static PRODUCT:u16=strict_mul::<u16>(255,257);
+pub fn main_entry()->u32 {
+    let diff:u32=comptime (abs_diff::<u32>(4,100));
+    let n:u8=comptime (if true { strict_add::<u8>(1,2) } else { strict_sub::<u8>(0,1) });
+    if HIGH!=18446744073709551614 || LIMIT!=255 || unsafe{PRODUCT}!=65535 { return 1; }
+    if diff!=96 || n!=3 { return 2; }
+    return 0;
+}

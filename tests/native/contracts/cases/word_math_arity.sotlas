@@ -1,0 +1,3 @@
+module word_math_arity;
+
+pub fn main_entry()->u32 { return mul_high::<u32>(1); }

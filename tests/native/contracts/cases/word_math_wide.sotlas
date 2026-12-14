@@ -1,0 +1,18 @@
+module word_math_wide;
+
+pub fn main_entry()->u32 {
+    let max:u64=18446744073709551615;
+    let top:u64=9223372036854775808;
+    if add_carry::<u64>(max,1)!=1 || sub_borrow::<u64>(0,max)!=1 { return 1; }
+    if mul_high::<u64>(max,max)!=max-1 || mul_high::<u64>(top,2)!=1 { return 2; }
+    if mul_high::<u64>(1311768467463790320,18364758544493064720)!=1305938385386173474 { return 3; }
+    if saturating_mul::<u64>(top,top)!=max || saturating_mul::<u64>(max,0)!=0 { return 4; }
+    if saturating_add::<u64>(max,top)!=max || saturating_sub::<u64>(1,top)!=0 { return 5; }
+    if midpoint::<u64>(max,0)!=top-1 || midpoint_ceil::<u64>(0,max)!=top { return 6; }
+    if abs_diff::<u64>(0,max)!=max || midpoint::<u64>(max,max)!=max { return 7; }
+    if strict_add::<u64>(top,top-1)!=max || strict_sub::<u64>(top,1)!=top-1 { return 8; }
+    if strict_mul::<u64>(4294967295,4294967297)!=max { return 9; }
+    if mul_high::<u32>(4294967295,4294967295)!=4294967294 { return 10; }
+    if saturating_mul::<u16>(256,256)!=65535 || mul_high::<u16>(65535,65535)!=65534 { return 11; }
+    return 0;
+}

@@ -1,0 +1,4 @@
+module word_math_const_sub;
+
+const BAD:u16=strict_sub::<u16>(2,3);
+pub fn main_entry()->u32 { return BAD as u32; }

@@ -283,3 +283,16 @@ reject word_op_result cases/word_op_result.sotlas
 reject word_op_dynamic cases/word_op_dynamic.sotlas
 syntax word_op_missing cases/word_op_missing.sotlas
 syntax word_op_extra cases/word_op_extra.sotlas
+pass word_math_exhaustive cases/word_math_exhaustive.sotlas
+pass word_math_wide cases/word_math_wide.sotlas
+pass word_math_constants cases/word_math_constants.sotlas
+pass word_math_order cases/word_math_order.sotlas
+trap word_math_trap_add cases/word_math_trap_add.sotlas
+trap word_math_trap_sub cases/word_math_trap_sub.sotlas
+trap word_math_trap_mul cases/word_math_trap_mul.sotlas
+reject word_math_const_add cases/word_math_const_add.sotlas
+reject word_math_const_sub cases/word_math_const_sub.sotlas
+reject word_math_const_mul cases/word_math_const_mul.sotlas
+reject word_math_width cases/word_math_width.sotlas
+reject word_math_signed cases/word_math_signed.sotlas
+syntax word_math_arity cases/word_math_arity.sotlas

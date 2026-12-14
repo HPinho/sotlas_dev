@@ -173,4 +173,6 @@ Post-test loops cover first entry, predicate polarity, short-circuiting,
 guarded patterns, nested jumps, cleanup, propagation and invalid scopes.
 Word operations cover every byte value and byte rotation distance, wider
 boundary values, constant evaluation, operand order and error propagation.
-The suite has 284 contracts.
+Unsigned arithmetic tests compare all 65,536 byte pairs against wider
+calculations, check high products and limits up to 64 bits, and distinguish
+constant rejection from runtime traps. The suite has 297 contracts.
