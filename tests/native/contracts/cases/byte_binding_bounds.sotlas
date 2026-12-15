@@ -1,0 +1,7 @@
+module byte_binding_bounds;
+
+pub fn main_entry()->u32 {
+    let v:&[u8]="abc"[1..2];
+    let impossible:&[u8]=v[..2];
+    return impossible.length as u32;
+}

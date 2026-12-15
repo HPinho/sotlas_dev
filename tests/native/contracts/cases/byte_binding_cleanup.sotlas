@@ -1,0 +1,25 @@
+module byte_binding_cleanup;
+
+enum Limit { Ok(usize), Err(u32) }
+static mut trace:u32=0;
+
+fn record(text:&[u8])->void {
+    let count:u32=bytes_count!(text,"x") as u32;
+    unsafe{trace=trace*10+count;}
+}
+
+fn run(limit:Limit)->Limit {
+    let base:&[u8]="xxyx";
+    defer record(base);
+    let part:&[u8]=base[..limit?];
+    defer record(part);
+    return Limit::Ok(part.length);
+}
+
+pub fn main_entry()->u32 {
+    let Limit::Err(code)=run(Limit::Err(7)) else { return 1; };
+    if code!=7 || unsafe{trace}!=3 { return 2; }
+    let Limit::Ok(count)=run(Limit::Ok(2)) else { return 3; };
+    if count!=2 || unsafe{trace}!=323 { return 4; }
+    return 0;
+}

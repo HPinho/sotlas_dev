@@ -1,0 +1,13 @@
+module byte_binding_order;
+
+static mut trace:usize=0;
+fn step(n:usize)->usize {
+    unsafe { trace=trace*10+n; }
+    return n;
+}
+pub fn main_entry()->u32 {
+    let v:&[u8]="abcdef"[step(1)..step(5)][step(2)..step(4)];
+    if v.length!=2 || v[0]!=100 || !bytes_ends_with!(v,"e") { return 1; }
+    if unsafe{trace}!=1524 { return 2; }
+    return 0;
+}

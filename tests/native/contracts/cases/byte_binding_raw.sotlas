@@ -1,0 +1,7 @@
+module byte_binding_raw;
+
+pub fn main_entry()->u32 {
+    let p:*const u8="abc";
+    let v:&[u8]=p;
+    return v.length as u32;
+}

@@ -1,0 +1,6 @@
+module byte_binding_index;
+
+pub fn main_entry()->u32 {
+    let v:&[u8]="abc"[1..2];
+    return v[1] as u32;
+}

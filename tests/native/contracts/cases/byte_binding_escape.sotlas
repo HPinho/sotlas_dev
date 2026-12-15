@@ -1,0 +1,7 @@
+module byte_binding_escape;
+
+pub fn main_entry()->u32 {
+    let v:&[u8]="abc";
+    let escaped=v;
+    return 0;
+}

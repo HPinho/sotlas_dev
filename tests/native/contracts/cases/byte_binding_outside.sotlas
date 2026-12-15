@@ -1,0 +1,6 @@
+module byte_binding_outside;
+
+pub fn main_entry()->u32 {
+    { let v:&[u8]="abc"; }
+    return v.length as u32;
+}

@@ -1,0 +1,18 @@
+module byte_binding_local;
+
+fn score(text:&[u8])->usize {
+    let tail:&[u8]=text[1..][..2];
+    return tail.length + (tail[0] as usize) + bytes_count!(tail,"b");
+}
+pub fn main_entry()->u32 {
+    let original:&[u8]="abba";
+    let alias:&[u8]=original;
+    let mut data:[u8;4]=[97,98,98,97];
+    let middle:&[u8]=data[1..3];
+    if score(alias)!=102 || !bytes_equal!(middle,"bb") { return 1; }
+    data[2]=99;
+    if middle[1]!=99 || !bytes_equal!(middle,"bc") { return 2; }
+    let empty:&[u8]=original[4..][..];
+    if empty.length!=0 || score(data[..][..])!=101 { return 3; }
+    return 0;
+}

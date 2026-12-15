@@ -1,0 +1,7 @@
+module byte_binding_pointer;
+
+pub fn main_entry()->u32 {
+    let v:&[u8]="abc";
+    let escaped:*const u8=unsafe{&v[0]};
+    return 0;
+}

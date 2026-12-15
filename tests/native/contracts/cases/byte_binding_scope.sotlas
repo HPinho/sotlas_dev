@@ -1,0 +1,21 @@
+module byte_binding_scope;
+
+fn inner(v:&[u8])->u32 {
+    let mut i:usize=0;
+    let mut total:u32=0;
+    while i<v.length {
+        let window:&[u8]=v[i..i+1];
+        if window[0]==0 { i+=1; continue; }
+        {
+            let v:&[u8]=window;
+            total+=v[0] as u32;
+        }
+        i+=1;
+    }
+    return total;
+}
+pub fn main_entry()->u32 {
+    let view:&[u8]="a\0bc";
+    if inner(view)!=294 || view.length!=4 { return 1; }
+    return 0;
+}

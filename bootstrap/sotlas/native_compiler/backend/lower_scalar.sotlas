@@ -76,6 +76,7 @@ pub struct ScalarLowering {
     pub local_array_counts: [u32; 128];
     pub structured_cfg: bool;
     pub has_byte_views: bool;
+    pub has_local_byte_views: bool;
     pub return_struct_id: u32;
     pub return_destination: u32;
     pub forwarded_return_call: usize;
@@ -1195,6 +1196,7 @@ impl ScalarLowering {
             local_array_counts: [0; 128],
             structured_cfg: false,
             has_byte_views: false,
+            has_local_byte_views: false,
             return_struct_id: 0,
             return_destination: 0,
             forwarded_return_call: 0,
@@ -3333,7 +3335,7 @@ impl ScalarLowering {
     }
 
     pub fn byte_view_use(self: &Self, index: usize) -> bool {
-        if !self.has_byte_views || index == 0 || index >= self.node_count
+        if (!self.has_byte_views && !self.has_local_byte_views) || index == 0 || index >= self.node_count
             || unsafe{(*(self.nodes+index)).kind} != AstKind::ExprIdent { return false; }
         let sem: Sema = Sema::new();
         return sem.byte_view_binding(self.nodes,self.node_count,index,self.source,self.source_len) != 0;
@@ -3390,6 +3392,8 @@ impl ScalarLowering {
     pub fn byte_view_base(mut self:&mut Self,argument:usize,first_parameter:usize,parameter_count:usize)->u32 {
         let node:AstNode=unsafe{*(self.nodes+argument)};
         if self.byte_view_use(argument) {
+            let slot: usize = self.cfg_find_local(node.str_offset,node.str_len);
+            if slot < self.local_count { return self.local_value_ids[slot]; }
             return self.find_parameter_value(first_parameter,parameter_count,node.str_offset,node.str_len);
         }
         let sem:Sema=Sema::new();
@@ -3450,7 +3454,7 @@ impl ScalarLowering {
         first_parameter:usize,parameter_count:usize)->u32 {
         let base:usize=node.first_child;
         if base==0 || base>=self.node_count { return 0; }
-        let descriptor:u32=self.byte_view_base(base,first_parameter,parameter_count);
+        let descriptor:u32=self.byte_view_argument(base,first_parameter,parameter_count);
         if descriptor==0 { return 0; }
         let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
         if length==0 { return 0; }
@@ -3600,7 +3604,7 @@ impl ScalarLowering {
     pub fn lower_byte_view_read(mut self: &mut Self, index: usize, node: AstNode,
         typ: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
         let base:AstNode=unsafe{*(self.nodes+node.first_child)};
-        let descriptor:u32=self.find_parameter_value(first_parameter,parameter_count,base.str_offset,base.str_len);
+        let descriptor:u32=self.byte_view_base(node.first_child,first_parameter,parameter_count);
         if descriptor == 0 { return 0; }
         let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
         if length == 0 { return 0; }
@@ -8092,7 +8096,8 @@ impl ScalarLowering {
         while i < self.node_count {
             let node: AstNode = unsafe { *(self.nodes + i) };
             if node.kind == AstKind::FnDecl { break; }
-            if node.kind == AstKind::ExprByteQuery || node.kind == AstKind::ExprWordOp || node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
+            if node.kind == AstKind::ExprByteQuery || node.kind == AstKind::ExprByteSlice
+                || node.kind == AstKind::ExprWordOp || node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
                 || node.kind == AstKind::GateStmt || node.kind == AstKind::QuenchStmt
                 || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime
                 || native_atomic_expression(node.kind) { return true; }
@@ -8130,6 +8135,13 @@ impl ScalarLowering {
             if node.kind == AstKind::LetStmt && node.first_child != 0
                 && node.first_child < self.node_count {
                 let first: AstNode = unsafe { *(self.nodes + node.first_child) };
+                if first.kind == AstKind::TypeRef && first.str_len >= 5
+                    && unsafe { *(self.source + first.str_offset) } == 38 {
+                    let sem: Sema = Sema::new();
+                    if sem.byte_view_type(self.nodes,self.node_count,node.first_child,self.source,self.source_len) {
+                        return true;
+                    }
+                }
                 is_local_array = first.kind == AstKind::TypeRef && first.str_len != 0
                     && unsafe { *(self.source + first.str_offset) } == 91;
             }
@@ -8641,6 +8653,24 @@ impl ScalarLowering {
                 || stmt.int_value == 3) { type_index=self.array_subject_type(value_index); }
             if type_index != 0 {
                 let declared: AstNode = unsafe { *(self.nodes + type_index) };
+                if declared.str_len >= 5 && unsafe{*(self.source+declared.str_offset)} == 38 {
+                    let sem: Sema = Sema::new();
+                    if sem.byte_view_type(self.nodes,self.node_count,type_index,self.source,self.source_len) {
+                        let descriptor: u32 = self.byte_view_argument(value_index,first_parameter,parameter_count);
+                        if descriptor == 0 { return self.reject(value_index); }
+                        let slot: usize = self.local_count;
+                        self.local_name_offsets[slot] = stmt.str_offset;
+                        self.local_name_lens[slot] = stmt.str_len;
+                        self.local_value_ids[slot] = descriptor;
+                        self.local_struct_ids[slot] = 0;
+                        self.local_storage_types[slot] = 0;
+                        self.local_array_types[slot] = 0;
+                        self.local_array_counts[slot] = 0;
+                        self.local_count = slot + 1;
+                        self.has_local_byte_views = true;
+                        return true;
+                    }
+                }
                 struct_id = self.find_struct(declared.str_offset, declared.str_len);
                 if declared.str_len != 0
                     && unsafe { *(self.source + declared.str_offset) } == 91 {
@@ -10757,6 +10787,7 @@ impl ScalarLowering {
         self.defer_count = 0; self.loop_defer_base = 0;
         self.structured_cfg = false;
         self.has_byte_views = false;
+        self.has_local_byte_views = false;
         self.return_struct_id = self.function_return_struct_from_ast(function_index);
         self.return_destination = 0;
         self.forwarded_return_call = 0;

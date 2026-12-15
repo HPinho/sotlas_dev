@@ -179,4 +179,7 @@ constant rejection from runtime traps.
 Byte queries cover UTF-8 offsets, embedded zeros, empty and overlapping
 patterns, array and slice bounds, evaluation order, error propagation and
 invalid operands. A packed-bit reference checks all 3,937 pairs of binary
-texts up to six bytes and patterns up to four. The suite has 310 contracts.
+texts up to six bytes and patterns up to four.
+Local byte views cover aliasing, nested subslices, lexical scope, checked
+indexing, evaluation order, deferred calls across propagation and rejection
+of mutation and escapes. The suite has 324 contracts.

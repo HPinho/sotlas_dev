@@ -1,0 +1,8 @@
+module byte_binding_write;
+
+pub fn main_entry()->u32 {
+    let mut data:[u8;2]=[0,1];
+    let v:&[u8]=data;
+    v[0]=2;
+    return 0;
+}

@@ -1,0 +1,7 @@
+module byte_binding_return;
+
+fn escape()->&[u8] {
+    let v:&[u8]="abc";
+    return v;
+}
+pub fn main_entry()->u32 { return 0; }

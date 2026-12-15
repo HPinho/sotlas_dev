@@ -309,3 +309,17 @@ reject byte_query_assign cases/byte_query_assign.sotlas
 syntax byte_query_arity cases/byte_query_arity.sotlas
 syntax byte_query_extra cases/byte_query_extra.sotlas
 pass byte_query_exhaustive cases/byte_query_exhaustive.sotlas
+pass byte_binding_local cases/byte_binding_local.sotlas
+pass byte_binding_scope cases/byte_binding_scope.sotlas
+pass byte_binding_order cases/byte_binding_order.sotlas
+trap byte_binding_bounds cases/byte_binding_bounds.sotlas
+trap byte_binding_index cases/byte_binding_index.sotlas
+reject byte_binding_mut cases/byte_binding_mut.sotlas
+reject byte_binding_escape cases/byte_binding_escape.sotlas
+reject byte_binding_outside cases/byte_binding_outside.sotlas
+reject byte_binding_raw cases/byte_binding_raw.sotlas
+reject byte_binding_write cases/byte_binding_write.sotlas
+reject byte_binding_pointer cases/byte_binding_pointer.sotlas
+reject byte_binding_return cases/byte_binding_return.sotlas
+reject byte_binding_reassign cases/byte_binding_reassign.sotlas
+pass byte_binding_cleanup cases/byte_binding_cleanup.sotlas
