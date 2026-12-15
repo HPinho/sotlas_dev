@@ -296,3 +296,16 @@ reject word_math_const_mul cases/word_math_const_mul.sotlas
 reject word_math_width cases/word_math_width.sotlas
 reject word_math_signed cases/word_math_signed.sotlas
 syntax word_math_arity cases/word_math_arity.sotlas
+pass byte_query_text cases/byte_query_text.sotlas
+pass byte_query_empty cases/byte_query_empty.sotlas
+pass byte_query_views cases/byte_query_views.sotlas
+pass byte_query_order cases/byte_query_order.sotlas
+pass byte_query_propagate cases/byte_query_propagate.sotlas
+trap byte_query_bounds cases/byte_query_bounds.sotlas
+reject byte_query_width cases/byte_query_width.sotlas
+reject byte_query_pointer cases/byte_query_pointer.sotlas
+reject byte_query_result cases/byte_query_result.sotlas
+reject byte_query_assign cases/byte_query_assign.sotlas
+syntax byte_query_arity cases/byte_query_arity.sotlas
+syntax byte_query_extra cases/byte_query_extra.sotlas
+pass byte_query_exhaustive cases/byte_query_exhaustive.sotlas

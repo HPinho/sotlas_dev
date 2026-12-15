@@ -1,0 +1,13 @@
+module byte_query_text;
+
+fn bytes_len(n:u32)->u32 { return n+1; }
+pub fn main_entry()->u32 {
+    if bytes_len(1)!=2 || bytes_len!("A\0\u{E9}")!=4 { return 1; }
+    if !bytes_equal!("a\0b","a\x00b") || bytes_equal!("a\0b","a") { return 2; }
+    if !bytes_starts_with!("a\0b","a\0") || !bytes_ends_with!("a\0b","\0b") { return 3; }
+    if bytes_starts_with!("aba","ba") || bytes_ends_with!("aba","ab") { return 4; }
+    if bytes_find!("\u{E9}X","X")!=2 || !bytes_contains!("a\0b","\0b") { return 5; }
+    if bytes_rfind!("abcabc","bc")!=4 || bytes_find!("abcabc","bc")!=1 { return 6; }
+    if bytes_find!("abc","abcd")!=18446744073709551615 { return 7; }
+    return 0;
+}

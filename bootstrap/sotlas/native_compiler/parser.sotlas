@@ -258,7 +258,7 @@ impl Parser {
                         || kind == TokenKind::BangEq || kind == TokenKind::Lt
                         || kind == TokenKind::LtEq || kind == TokenKind::Gt
                         || kind == TokenKind::GtEq || kind == TokenKind::LogicalAnd
-                        || kind == TokenKind::LogicalOr || kind == TokenKind::Comma
+                        || kind == TokenKind::LogicalOr || kind == TokenKind::Comma || kind == TokenKind::DotDot
                         || kind == TokenKind::CloseParen || kind == TokenKind::CloseBracket
                         || kind == TokenKind::SemiColon || kind == TokenKind::OpenBrace
                         || kind == TokenKind::CloseBrace || kind == TokenKind::Equal) {
@@ -2003,8 +2003,45 @@ impl Parser {
         return expression;
     }
 
+    pub fn byte_query_kind(self:&Self,name:Token)->i64 {
+        if self.token_word(name,"bytes_equal",11) { return 1; }
+        if self.token_word(name,"bytes_starts_with",17) { return 2; }
+        if self.token_word(name,"bytes_ends_with",15) { return 3; }
+        if self.token_word(name,"bytes_contains",14) { return 4; }
+        if self.token_word(name,"bytes_find",10) { return 5; }
+        if self.token_word(name,"bytes_rfind",11) { return 6; }
+        if self.token_word(name,"bytes_count",11) { return 7; }
+        if self.token_word(name,"bytes_len",9) { return 8; }
+        return 0;
+    }
+
+    pub fn parse_byte_query(mut self:&mut Self,operation:i64)->usize {
+        let name:Token=self.advance();
+        let query:usize=self.alloc_node(AstKind::ExprByteQuery,name.span);
+        self.expect(TokenKind::Bang);
+        self.expect(TokenKind::OpenParen);
+        if query==0 || self.error_count!=0 { return 0; }
+        unsafe{(*(self.nodes+query)).int_value=operation;}
+        let input:usize=self.parse_expression();
+        if !self.append_child(query,input) { self.reject_current();return 0; }
+        if operation!=8 {
+            self.expect(TokenKind::Comma);
+            if self.error_count!=0 { return 0; }
+            let needle:usize=self.parse_expression();
+            if !self.append_child(query,needle) { self.reject_current();return 0; }
+        }
+        self.expect(TokenKind::CloseParen);
+        if self.error_count!=0 { return 0; }
+        return query;
+    }
+
     pub fn parse_primary_expression(mut self: &mut Self) -> usize {
         let tok: Token = self.current();
+        if tok.kind==TokenKind::Ident && self.cursor+1<self.token_count
+            && unsafe{(*(self.tokens+self.cursor+1)).kind}==TokenKind::Bang {
+            let operation:i64=self.byte_query_kind(tok);
+            if operation!=0 { return self.parse_byte_query(operation); }
+        }
         if tok.kind == TokenKind::Ident && self.cursor+1 < self.token_count
             && unsafe { (*(self.tokens+self.cursor+1)).kind } == TokenKind::OpenParen {
             if self.token_word(tok,"pivot",5) { return self.parse_atomic_expression(tok,AstKind::ExprPivot,0,3); }

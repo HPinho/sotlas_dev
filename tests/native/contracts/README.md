@@ -175,4 +175,8 @@ Word operations cover every byte value and byte rotation distance, wider
 boundary values, constant evaluation, operand order and error propagation.
 Unsigned arithmetic tests compare all 65,536 byte pairs against wider
 calculations, check high products and limits up to 64 bits, and distinguish
-constant rejection from runtime traps. The suite has 297 contracts.
+constant rejection from runtime traps.
+Byte queries cover UTF-8 offsets, embedded zeros, empty and overlapping
+patterns, array and slice bounds, evaluation order, error propagation and
+invalid operands. A packed-bit reference checks all 3,937 pairs of binary
+texts up to six bytes and patterns up to four. The suite has 310 contracts.

@@ -73,7 +73,8 @@ pub enum AstKind {
     ExprAtomicAdd = 68,
     ExprAtomicSub = 69,
     ExprByteSlice = 70,
-    ExprWordOp = 71
+    ExprWordOp = 71,
+    ExprByteQuery = 72
 }
 
 pub fn native_record_declaration(kind: AstKind) -> bool {

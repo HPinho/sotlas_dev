@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1498](https://github.com/HPinho/sotlas_dev/actions/runs/49381235599)
-passed for `3f5cd273e10da3436e0bc5c039c9dbdbffb1d562`.
+[CI #1499](https://github.com/HPinho/sotlas_dev/actions/runs/49413205360)
+passed for `a3fdcf13b18e7ea3bb6e5a92aa3d3c8553519992`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -71,6 +71,8 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Composed data models (SV8.96) | Resolve finite mixed record/enum/array dependencies, pass and match those values, retain POD ownership checks and serialize nested tagged static data; execute the event-pipeline example |
 | Structured error propagation | Use `?` between concrete results with different success types and matching error fields, including multiple scalars, POD records, enums and fixed arrays. See [the error composition contract](native_error_composition.md). |
 | Byte subslices | Pass a half-open range from a fixed byte array, an existing byte-view parameter or a string literal to an internal `&[u8]` parameter. The native compiler checks bounds and constructs a borrowed descriptor. |
+| Byte comparisons | `bytes_len!` returns a byte count. `bytes_equal!`, `bytes_starts_with!`, `bytes_ends_with!` and `bytes_contains!` return booleans. Operands may be string literals, fixed byte arrays, borrowed byte parameters or checked subslices. Embedded zero bytes count as data. |
+| Byte searches | `bytes_find!` and `bytes_rfind!` return the first and last byte offsets relative to the supplied view, or the maximum `usize` on a miss. `bytes_count!` counts non-overlapping matches from the left. An empty pattern matches at both ends and counts as zero occurrences. The compiler emits the loops directly and evaluates each operand once, left to right. |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |

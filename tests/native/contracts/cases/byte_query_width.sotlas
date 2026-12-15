@@ -1,0 +1,7 @@
+module byte_query_width;
+
+pub fn main_entry()->u32 {
+    let data:[u16;2]=[1,2];
+    if bytes_contains!(data,"x") { return 1; }
+    return 0;
+}

@@ -746,6 +746,23 @@ impl Sema {
             }
             if node.kind == AstKind::ExprBitAccess
                 && !self.check_native_bit_access(nodes,node_count,node,source,source_len) { return self.reject_node(node); }
+            if node.kind==AstKind::ExprByteQuery {
+                let mut argument:usize=node.first_child;
+                let mut arity:usize=0;
+                while argument!=0 {
+                    if argument>=node_count || arity>=2 { return self.reject_node(node); }
+                    let input:AstNode=unsafe{*(nodes+argument)};
+                    if input.kind!=AstKind::ExprByteSlice && !self.byte_view_literal(input,source,source_len)
+                        && self.byte_view_binding(nodes,node_count,argument,source,source_len)==0
+                        && self.byte_view_array(nodes,node_count,argument,source,source_len)==0 {
+                        return self.reject_node(input);
+                    }
+                    argument=input.next_sibling;
+                    arity+=1;
+                }
+                if node.int_value<1 || node.int_value>8 || (node.int_value==8 && arity!=1)
+                    || (node.int_value!=8 && arity!=2) { return self.reject_node(node); }
+            }
             if node.kind == AstKind::ExprByteSlice
                 && !self.check_byte_slice(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
             // A false module assertion is diagnosed by the typed constant evaluator.
@@ -1098,6 +1115,7 @@ impl Sema {
         let parent: usize=unsafe{(*(nodes+index)).parent};
         if parent == 0 || parent >= count { return false; }
         let expression: AstNode=unsafe{*(nodes+parent)};
+        if expression.kind==AstKind::ExprByteQuery { return true; }
         if expression.first_child == index {
             if expression.kind==AstKind::ExprByteSlice { return true; }
             if expression.kind != AstKind::ExprIndex && (expression.kind != AstKind::ExprFieldAccess
@@ -1154,7 +1172,10 @@ impl Sema {
 
     pub fn check_byte_slice(self:&Self,nodes:*const AstNode,count:usize,
         index:usize,source:*const u8,length:usize)->bool {
-        if !self.byte_view_call_argument(nodes,count,index,source,length) { return false; }
+        let parent:usize=unsafe{(*(nodes+index)).parent};
+        if parent==0 || parent>=count { return false; }
+        if unsafe{(*(nodes+parent)).kind}!=AstKind::ExprByteQuery
+            && !self.byte_view_call_argument(nodes,count,index,source,length) { return false; }
         let base:usize=unsafe{(*(nodes+index)).first_child};
         return base!=0 && base<count
             && (self.byte_view_binding(nodes,count,base,source,length)!=0

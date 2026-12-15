@@ -1,0 +1,18 @@
+module byte_query_views;
+
+fn inspect(text:&[u8],needle:&[u8])->u32 {
+    if !bytes_equal!(text[1..3],needle) || bytes_len!(text[..])!=text.length { return 1; }
+    if bytes_count!(text,needle)!=2 || bytes_rfind!(text[1..],needle)!=2 { return 2; }
+    if !bytes_starts_with!(text[1..],needle) || !bytes_ends_with!(text,needle) { return 3; }
+    if !bytes_contains!(text,needle[..]) || bytes_find!(text,needle)!=1 { return 4; }
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u8;5]=[0,255,1,255,1];
+    let pattern:[u8;2]=[255,1];
+    if inspect(data,pattern)!=0 { return 1; }
+    if !bytes_equal!(data[1..3],pattern) { return 2; }
+    data[1]=3;
+    if bytes_count!(data,pattern)!=1 || bytes_find!(data,pattern)!=3 { return 3; }
+    return 0;
+}

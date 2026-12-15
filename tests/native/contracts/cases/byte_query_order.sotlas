@@ -1,0 +1,15 @@
+module byte_query_order;
+
+static mut trace:u32=0;
+fn mark(n:usize)->usize { unsafe{trace=trace*10+(n as u32);}return n; }
+fn begin()->usize { unsafe{trace+=100;}return 0; }
+pub fn main_entry()->u32 {
+    let index=bytes_find!("abcdef"[mark(1)..mark(5)],"xxcd"[mark(2)..mark(4)]);
+    if index!=1 || unsafe{trace}!=1524 { return 1; }
+    if true || bytes_equal!("x"[begin()..],"x") { }
+    if unsafe{trace}!=1524 { return 2; }
+    let mut n:u32=0;
+    while bytes_contains!("abc"[n as usize..],"b") { n+=1;if n>2 { return 3; } }
+    if n!=2 { return 4; }
+    return 0;
+}

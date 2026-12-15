@@ -3481,6 +3481,122 @@ impl ScalarLowering {
         return self.make_byte_view(address,count,index);
     }
 
+    pub fn query_length(mut self:&mut Self,descriptor:u32,index:usize)->u32 {
+        let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
+        if length!=0 { unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;} }
+        return length;
+    }
+
+    pub fn query_byte(mut self:&mut Self,bytes:u32,position:u32,index:usize)->u32 {
+        let address:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        let first:u32=self.operand_count as u32;
+        if bytes==0 || position==0 || address==0 || !self.append_operand(bytes) || !self.append_operand(position)
+            || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,first,2,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=1;}
+        return self.cfg_payload_load(address,TargetTypeTag::U8,index);
+    }
+
+    pub fn query_branch(mut self:&mut Self,a:u32,b:u32,predicate:u64,yes:u32,no:u32,index:usize)->bool {
+        let condition:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        let first:u32=self.operand_count as u32;
+        if a==0 || b==0 || condition==0 || !self.append_operand(a) || !self.append_operand(b)
+            || !self.append_instruction(TargetOpcode::Compare,condition,TargetTypeTag::Bool,first,2,index) { return false; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=predicate;}
+        return self.cfg_pattern_branch(condition,yes,no,index);
+    }
+
+    // Scan the two borrowed descriptors without copying their contents.
+    // Keep only a result, candidate distance and byte offset on the stack.
+    pub fn lower_byte_query(mut self:&mut Self,index:usize,node:AstNode,expected:TargetTypeTag,
+        first_parameter:usize,parameter_count:usize)->u32 {
+        let op:i64=node.int_value;
+        let word:TargetTypeTag=TargetTypeTag::U64;
+        let mut typ:TargetTypeTag=word;
+        if op<=4 { typ=TargetTypeTag::Bool; }
+        if op<1 || op>8 || !self.structured_cfg || self.constant_evaluation
+            || (expected!=TargetTypeTag::Invalid && expected!=typ) { return 0; }
+        let input:u32=self.byte_view_argument(node.first_child,first_parameter,parameter_count);
+        if input==0 { return 0; }
+        let length:u32=self.query_length(input,index);
+        if op==8 || length==0 { return length; }
+        let other:usize=unsafe{(*(self.nodes+node.first_child)).next_sibling};
+        let pattern:u32=self.byte_view_argument(other,first_parameter,parameter_count);
+        if pattern==0 { return 0; }
+        let size:u32=self.query_length(pattern,index);
+        let bytes:u32=self.cfg_payload_load(input,TargetTypeTag::Pointer,index);
+        let needle:u32=self.cfg_payload_load(pattern,TargetTypeTag::Pointer,index);
+        let result:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        if size==0 || bytes==0 || needle==0 || result==0
+            || !self.append_instruction(TargetOpcode::AllocStack,result,TargetTypeTag::Pointer,0,0,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=24;}
+        let cursor:u32=self.payload_address(result,8,index);
+        let offset:u32=self.payload_address(result,16,index);
+        let zero:u32=self.byte_view_count(0,index);
+        let one:u32=self.byte_view_count(1,index);
+        let mut absent:u32=zero;
+        if op==5 || op==6 { absent=self.word_literal(word,18446744073709551615,index); }
+        if !self.cfg_store(result,absent,word,index) || !self.cfg_store(cursor,zero,word,index) { return 0; }
+
+        let ready:u32=self.cfg_reserve_block();
+        let candidate:u32=self.cfg_reserve_block();
+        let test:u32=self.cfg_reserve_block();
+        let read:u32=self.cfg_reserve_block();
+        let advance:u32=self.cfg_reserve_block();
+        let found:u32=self.cfg_reserve_block();
+        let done:u32=self.cfg_reserve_block();
+        let mut mismatch:u32=done;
+        if op>=4 { mismatch=self.cfg_reserve_block(); }
+        let mut fits:u64=89;
+        if op==1 { fits=86; }
+        if !self.query_branch(size,length,fits,ready,done,index) { return 0; }
+        self.cfg_begin(ready);
+        let last:u32=self.lower_arithmetic_values(81,word,length,size,index);
+        if op==7 {
+            if !self.query_branch(size,zero,86,done,candidate,index) { return 0; }
+        } else if !self.cfg_jump(candidate,index) { return 0; }
+
+        self.cfg_begin(candidate);
+        let distance:u32=self.cfg_payload_load(cursor,word,index);
+        let mut position:u32=distance;
+        if op==3 || op==6 { position=self.lower_arithmetic_values(81,word,last,distance,index); }
+        if !self.cfg_store(offset,zero,word,index) || !self.cfg_jump(test,index) { return 0; }
+        self.cfg_begin(test);
+        let i:u32=self.cfg_payload_load(offset,word,index);
+        if !self.query_branch(i,size,88,read,found,index) { return 0; }
+        self.cfg_begin(read);
+        // position <= length - size and i < size prove both reads in bounds.
+        let at:u32=self.lower_arithmetic_values(80,word,position,i,index);
+        let a:u32=self.query_byte(bytes,at,index);
+        let b:u32=self.query_byte(needle,i,index);
+        if !self.query_branch(a,b,86,advance,mismatch,index) { return 0; }
+        self.cfg_begin(advance);
+        let next:u32=self.lower_arithmetic_values(80,word,i,one,index);
+        if !self.cfg_store(offset,next,word,index) || !self.cfg_jump(test,index) { return 0; }
+
+        self.cfg_begin(found);
+        if op==7 {
+            let previous:u32=self.cfg_payload_load(result,word,index);
+            let total:u32=self.lower_arithmetic_values(80,word,previous,one,index);
+            let after:u32=self.lower_arithmetic_values(80,word,distance,size,index);
+            if !self.cfg_store(result,total,word,index) || !self.cfg_store(cursor,after,word,index)
+                || !self.query_branch(after,last,89,candidate,done,index) { return 0; }
+        } else {
+            let mut answer:u32=one;
+            if op==5 || op==6 { answer=position; }
+            if !self.cfg_store(result,answer,word,index) || !self.cfg_jump(done,index) { return 0; }
+        }
+        if op>=4 {
+            self.cfg_begin(mismatch);
+            let following:u32=self.lower_arithmetic_values(80,word,distance,one,index);
+            if !self.cfg_store(cursor,following,word,index)
+                || !self.query_branch(distance,last,88,candidate,done,index) { return 0; }
+        }
+        self.cfg_begin(done);
+        let output:u32=self.cfg_payload_load(result,word,index);
+        if op<=4 { return self.append_match_compare(output,word,1,86,index); }
+        return output;
+    }
+
     pub fn lower_byte_view_read(mut self: &mut Self, index: usize, node: AstNode,
         typ: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
         let base:AstNode=unsafe{*(self.nodes+node.first_child)};
@@ -3594,6 +3710,9 @@ impl ScalarLowering {
         }
         if expression.kind == AstKind::TryExpr && !self.constant_evaluation {
             return self.lower_try_value(expression_index,type_tag,first_parameter,parameter_count);
+        }
+        if expression.kind==AstKind::ExprByteQuery {
+            return self.lower_byte_query(expression_index,expression,type_tag,first_parameter,parameter_count);
         }
         if expression.kind==AstKind::ExprWordOp {
             return self.lower_word_operation(expression_index,type_tag,first_parameter,parameter_count);
@@ -5383,6 +5502,10 @@ impl ScalarLowering {
         }
         if expression.kind == AstKind::ExprFieldAccess && self.byte_view_use(expression.first_child) { return TargetTypeTag::U64; }
         if expression.kind == AstKind::ExprIndex && self.byte_view_use(expression.first_child) { return TargetTypeTag::U8; }
+        if expression.kind==AstKind::ExprByteQuery {
+            if expression.int_value<=4 { return TargetTypeTag::Bool; }
+            return TargetTypeTag::U64;
+        }
         if expression.kind==AstKind::ExprWordOp { return self.type_tag_for(expression.first_child); }
         if expression.kind == AstKind::ExprLayout || expression.kind == AstKind::ExprBitAccess { return TargetTypeTag::U64; }
         if expression.kind == AstKind::ExprArrayLength { return TargetTypeTag::U32; }
@@ -5598,7 +5721,7 @@ impl ScalarLowering {
             return TARGET_VALUE_NONE;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
-        if self.structured_cfg && (expression.kind == AstKind::ExprIdent
+        if self.structured_cfg && (expression.kind == AstKind::ExprIdent || expression.kind==AstKind::ExprByteQuery
             || expression.kind == AstKind::UnsafeExpr
             || expression.kind == AstKind::ExprCall || expression.kind == AstKind::ExprLiteral
             || expression.kind == AstKind::ExprFieldAccess || expression.kind == AstKind::ExprIndex
@@ -7969,7 +8092,7 @@ impl ScalarLowering {
         while i < self.node_count {
             let node: AstNode = unsafe { *(self.nodes + i) };
             if node.kind == AstKind::FnDecl { break; }
-            if node.kind == AstKind::ExprWordOp || node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
+            if node.kind == AstKind::ExprByteQuery || node.kind == AstKind::ExprWordOp || node.kind == AstKind::ExprBitAccess || node.kind == AstKind::ProbeStmt
                 || node.kind == AstKind::GateStmt || node.kind == AstKind::QuenchStmt
                 || node.kind == AstKind::PulseStmt || node.kind == AstKind::ExprComptime
                 || native_atomic_expression(node.kind) { return true; }

@@ -1,0 +1,13 @@
+module byte_query_empty;
+
+pub fn main_entry()->u32 {
+    if !bytes_equal!("","") || bytes_equal!("","a") { return 1; }
+    if !bytes_contains!("","") || bytes_contains!("","abc") { return 2; }
+    if !bytes_starts_with!("abc","") || !bytes_ends_with!("abc","") { return 3; }
+    if bytes_find!("abc","")!=0 || bytes_rfind!("abc","")!=3 { return 4; }
+    if bytes_count!("abc","")!=0 || bytes_count!("","")!=0 { return 5; }
+    if bytes_count!("aaaaa","aa")!=2 || bytes_rfind!("aaaaa","aa")!=3 { return 6; }
+    if bytes_rfind!("abc","d")!=18446744073709551615 { return 7; }
+    if bytes_contains!("abc","abcd") || bytes_ends_with!("a","aa") { return 8; }
+    return 0;
+}

@@ -1,0 +1,14 @@
+module byte_query_propagate;
+
+enum Limit { Ok(usize), Err(u32) }
+static mut cleaned:u32=0;
+fn run(limit:Limit)->Limit {
+    defer { unsafe{cleaned+=1;} }
+    return Limit::Ok(bytes_count!("abab"[..limit?],"ab"));
+}
+pub fn main_entry()->u32 {
+    let Limit::Err(code)=run(Limit::Err(7)) else { return 1; };
+    let Limit::Ok(count)=run(Limit::Ok(4)) else { return 2; };
+    if code!=7 || count!=2 || unsafe{cleaned}!=2 { return 3; }
+    return 0;
+}
