@@ -1,0 +1,16 @@
+module byte_select_lazy;
+
+static mut trace:usize=0;
+fn mark(n:usize)->usize {
+    unsafe{trace=trace*10+n;}
+    return n;
+}
+pub fn main_entry()->u32 {
+    let keep:bool=mark(1)==1;
+    let view:&[u8]=if keep {
+        if mark(2)==2 { "abcdef"[mark(3)..] } else { "x"[9..] }
+    } else { "x"[9..] };
+    if unsafe{trace}!=123 || !bytes_equal!(view,"def") { return 1; }
+    if !bytes_equal!(if !keep { "x"[9..] } else { view[..2] },"de") { return 2; }
+    return 0;
+}

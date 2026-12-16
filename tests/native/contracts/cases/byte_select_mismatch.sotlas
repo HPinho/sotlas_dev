@@ -1,0 +1,6 @@
+module byte_select_mismatch;
+
+pub fn main_entry()->u32 {
+    let view:&[u8]=if true { "a" } else { 42 };
+    return view.length as u32;
+}

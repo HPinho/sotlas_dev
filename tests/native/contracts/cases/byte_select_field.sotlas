@@ -1,0 +1,5 @@
+module byte_select_field;
+
+pub fn main_entry()->u32 {
+    return "a"[..].capacity as u32;
+}

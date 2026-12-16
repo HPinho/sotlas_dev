@@ -1,0 +1,7 @@
+module byte_select_escape;
+
+pub fn main_entry()->u32 {
+    let view:&[u8]="a";
+    let ptr:*const u8=if true { "abc" } else { view };
+    return 0;
+}

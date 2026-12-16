@@ -3386,7 +3386,21 @@ impl ScalarLowering {
         if node.kind==AstKind::ExprByteSlice {
             return self.lower_byte_slice(argument,node,first_parameter,parameter_count);
         }
+        if node.kind == AstKind::ExprConditional {
+            return self.cfg_conditional_value(argument,TargetTypeTag::Pointer,first_parameter,parameter_count,true);
+        }
         return self.byte_view_base(argument,first_parameter,parameter_count);
+    }
+
+    pub fn byte_view_projection(self: &Self, expression: AstNode) -> bool {
+        if expression.kind != AstKind::ExprFieldAccess && expression.kind != AstKind::ExprIndex { return false; }
+        let base: usize = expression.first_child;
+        if base == 0 || base >= self.node_count { return false; }
+        let kind: AstKind = unsafe{(*(self.nodes+base)).kind};
+        if kind == AstKind::ExprByteSlice || self.byte_view_use(base) { return true; }
+        if kind != AstKind::ExprConditional { return false; }
+        let sem: Sema = Sema::new();
+        return sem.byte_view_source(self.nodes,self.node_count,base,self.source,self.source_len,0);
     }
 
     pub fn byte_view_base(mut self:&mut Self,argument:usize,first_parameter:usize,parameter_count:usize)->u32 {
@@ -3604,13 +3618,15 @@ impl ScalarLowering {
     pub fn lower_byte_view_read(mut self: &mut Self, index: usize, node: AstNode,
         typ: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
         let base:AstNode=unsafe{*(self.nodes+node.first_child)};
-        let descriptor:u32=self.byte_view_base(node.first_child,first_parameter,parameter_count);
+        let descriptor:u32=self.byte_view_argument(node.first_child,first_parameter,parameter_count);
         if descriptor == 0 { return 0; }
         let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
         if length == 0 { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
         if node.kind == AstKind::ExprFieldAccess {
             if typ != TargetTypeTag::Invalid && typ != TargetTypeTag::U64 { return 0; }
+            let sem: Sema = Sema::new();
+            if !sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"length",6) { return 0; }
             return length;
         }
         if typ != TargetTypeTag::Invalid && typ != TargetTypeTag::U8 { return 0; }
@@ -3645,8 +3661,7 @@ impl ScalarLowering {
             return TARGET_VALUE_NONE;
         }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
-        if (expression.kind == AstKind::ExprIndex || expression.kind == AstKind::ExprFieldAccess)
-            && self.byte_view_use(expression.first_child) {
+        if self.byte_view_projection(expression) {
             return self.lower_byte_view_read(expression_index,expression,type_tag,first_parameter,parameter_count);
         }
         if expression.kind == AstKind::ExprIdent && self.byte_view_use(expression_index) { return 0; }
@@ -3736,7 +3751,7 @@ impl ScalarLowering {
             return result;
         }
         if self.structured_cfg && expression.kind == AstKind::ExprConditional {
-            return self.cfg_conditional_value(expression_index, type_tag, first_parameter, parameter_count);
+            return self.cfg_conditional_value(expression_index,type_tag,first_parameter,parameter_count,false);
         }
         if self.structured_cfg && expression.kind == AstKind::ExprMatch {
             return self.cfg_match_value(expression_index,type_tag,first_parameter,parameter_count);
@@ -5504,8 +5519,10 @@ impl ScalarLowering {
             }
             return TargetTypeTag::U32;
         }
-        if expression.kind == AstKind::ExprFieldAccess && self.byte_view_use(expression.first_child) { return TargetTypeTag::U64; }
-        if expression.kind == AstKind::ExprIndex && self.byte_view_use(expression.first_child) { return TargetTypeTag::U8; }
+        if self.byte_view_projection(expression) {
+            if expression.kind == AstKind::ExprFieldAccess { return TargetTypeTag::U64; }
+            return TargetTypeTag::U8;
+        }
         if expression.kind==AstKind::ExprByteQuery {
             if expression.int_value<=4 { return TargetTypeTag::Bool; }
             return TargetTypeTag::U64;
@@ -8301,7 +8318,7 @@ impl ScalarLowering {
     // Materialize a lazy Boolean as a value usable by return, let, assign and
     // call arguments. Each incoming path stores its bit before the join load.
     pub fn cfg_conditional_value(mut self: &mut Self, expression_index: usize,
-        typ: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
+        typ: TargetTypeTag, first_parameter: usize, parameter_count: usize, byte_view: bool) -> u32 {
         if self.cfg_current == 0 || expression_index == 0 || expression_index >= self.node_count { return 0; }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
         let condition: usize = expression.first_child;
@@ -8311,8 +8328,12 @@ impl ScalarLowering {
         let no_expression: usize = unsafe { (*(self.nodes + yes_expression)).next_sibling };
         if no_expression == 0 || no_expression >= self.node_count
             || unsafe { (*(self.nodes + no_expression)).next_sibling } != 0 { return 0; }
-        let yes_record: u32 = self.cfg_record_value_id(yes_expression, 0);
-        let no_record: u32 = self.cfg_record_value_id(no_expression, 0);
+        let mut yes_record: u32 = 0;
+        let mut no_record: u32 = 0;
+        if !byte_view {
+            yes_record = self.cfg_record_value_id(yes_expression, 0);
+            no_record = self.cfg_record_value_id(no_expression, 0);
+        }
         if yes_record != 0 || no_record != 0 {
             if typ != TargetTypeTag::Pointer || yes_record == 0 || yes_record != no_record { return 0; }
             let destination: u32 = self.allocate_struct(yes_record, expression_index);
@@ -8340,11 +8361,15 @@ impl ScalarLowering {
         if yes == 0 || no == 0 || join == 0
             || !self.cfg_test(condition, yes, no, first_parameter, parameter_count, 0) { return 0; }
         self.cfg_begin(yes);
-        let yes_value: u32 = self.lower_expression(yes_expression, typ, first_parameter, parameter_count);
+        let mut yes_value: u32 = 0;
+        if byte_view { yes_value = self.byte_view_argument(yes_expression,first_parameter,parameter_count); }
+        else { yes_value = self.lower_expression(yes_expression,typ,first_parameter,parameter_count); }
         if yes_value == 0 || unsafe { (*(self.values + yes_value as usize - 1)).type_tag } != typ
             || !self.cfg_store(storage, yes_value, typ, yes_expression) || !self.cfg_jump(join, expression_index) { return 0; }
         self.cfg_begin(no);
-        let no_value: u32 = self.lower_expression(no_expression, typ, first_parameter, parameter_count);
+        let mut no_value: u32 = 0;
+        if byte_view { no_value = self.byte_view_argument(no_expression,first_parameter,parameter_count); }
+        else { no_value = self.lower_expression(no_expression,typ,first_parameter,parameter_count); }
         if no_value == 0 || unsafe { (*(self.values + no_value as usize - 1)).type_tag } != typ
             || !self.cfg_store(storage, no_value, typ, no_expression) || !self.cfg_jump(join, expression_index) { return 0; }
         self.cfg_begin(join);

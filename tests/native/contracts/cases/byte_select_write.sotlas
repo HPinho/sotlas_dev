@@ -1,0 +1,7 @@
+module byte_select_write;
+
+pub fn main_entry()->u32 {
+    let mut data:[u8;2]=[0,1];
+    data[..][0]=2;
+    return 0;
+}

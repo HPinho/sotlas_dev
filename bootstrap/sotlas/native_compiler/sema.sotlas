@@ -752,9 +752,7 @@ impl Sema {
                 while argument!=0 {
                     if argument>=node_count || arity>=2 { return self.reject_node(node); }
                     let input:AstNode=unsafe{*(nodes+argument)};
-                    if input.kind!=AstKind::ExprByteSlice && !self.byte_view_literal(input,source,source_len)
-                        && self.byte_view_binding(nodes,node_count,argument,source,source_len)==0
-                        && self.byte_view_array(nodes,node_count,argument,source,source_len)==0 {
+                    if !self.byte_view_source(nodes,node_count,argument,source,source_len,0) {
                         return self.reject_node(input);
                     }
                     argument=input.next_sibling;
@@ -1113,13 +1111,22 @@ impl Sema {
         typ: usize, source: *const u8, length: usize) -> bool {
         let type_node: AstNode = unsafe{*(nodes+typ)};
         if !self.byte_view_initializer(nodes,count,type_node.parent,source,length) { return false; }
-        return self.byte_view_source(nodes,count,type_node.next_sibling,source,length);
+        return self.byte_view_source(nodes,count,type_node.next_sibling,source,length,0);
     }
 
     pub fn byte_view_source(self: &Self, nodes: *const AstNode, count: usize,
-        index: usize, source: *const u8, length: usize) -> bool {
-        if index == 0 || index >= count { return false; }
+        index: usize, source: *const u8, length: usize, depth: usize) -> bool {
+        if index == 0 || index >= count || depth >= 64 { return false; }
         let value: AstNode = unsafe{*(nodes+index)};
+        if value.kind == AstKind::ExprConditional {
+            let condition: usize = value.first_child;
+            if condition == 0 || condition >= count { return false; }
+            let yes: usize = unsafe{(*(nodes+condition)).next_sibling};
+            if yes == 0 || yes >= count { return false; }
+            let no: usize = unsafe{(*(nodes+yes)).next_sibling};
+            return self.byte_view_source(nodes,count,yes,source,length,depth+1)
+                && self.byte_view_source(nodes,count,no,source,length,depth+1);
+        }
         return value.kind == AstKind::ExprByteSlice || self.byte_view_literal(value,source,length)
             || self.byte_view_binding(nodes,count,index,source,length) != 0
             || self.byte_view_array(nodes,count,index,source,length) != 0;
@@ -1146,6 +1153,9 @@ impl Sema {
         let parent: usize=unsafe{(*(nodes+index)).parent};
         if parent == 0 || parent >= count { return false; }
         let expression: AstNode=unsafe{*(nodes+parent)};
+        if expression.kind == AstKind::ExprConditional && expression.first_child != index {
+            return self.check_byte_view_use(nodes,count,parent,source,length);
+        }
         if expression.kind==AstKind::ExprByteQuery { return true; }
         if self.byte_view_initializer(nodes,count,parent,source,length) { return true; }
         if expression.first_child == index {
@@ -1204,15 +1214,9 @@ impl Sema {
 
     pub fn check_byte_slice(self:&Self,nodes:*const AstNode,count:usize,
         index:usize,source:*const u8,length:usize)->bool {
-        let parent:usize=unsafe{(*(nodes+index)).parent};
-        if parent==0 || parent>=count { return false; }
-        let use_node: AstNode = unsafe{*(nodes+parent)};
-        if use_node.kind != AstKind::ExprByteQuery
-            && !(use_node.kind == AstKind::ExprByteSlice && use_node.first_child == index)
-            && !self.byte_view_initializer(nodes,count,parent,source,length)
-            && !self.byte_view_call_argument(nodes,count,index,source,length) { return false; }
+        if !self.check_byte_view_use(nodes,count,index,source,length) { return false; }
         let base:usize=unsafe{(*(nodes+index)).first_child};
-        return self.byte_view_source(nodes,count,base,source,length);
+        return self.byte_view_source(nodes,count,base,source,length,0);
     }
 
     pub fn byte_view_array(self: &Self, nodes: *const AstNode, count: usize,
@@ -4491,10 +4495,7 @@ impl Sema {
                 );
                 if self.byte_view_type(nodes,node_count,expected_type,source,source_len) {
                     if callee.kind != AstKind::ExprIdent
-                        || (self.byte_view_binding(nodes,node_count,argument_index,source,source_len) == 0
-                            && self.byte_view_array(nodes,node_count,argument_index,source,source_len) == 0
-                            && !self.byte_view_literal(argument,source,source_len)
-                            && argument.kind!=AstKind::ExprByteSlice) {
+                        || !self.byte_view_source(nodes,node_count,argument_index,source,source_len,0) {
                         return self.reject_node(argument);
                     }
                     parameter_index=parameter.next_sibling;argument_index=argument.next_sibling;continue;

@@ -1,0 +1,6 @@
+module byte_select_addr;
+
+pub fn main_entry()->u32 {
+    let escaped:*const u8=unsafe{&"abc"[1..][0]};
+    return 0;
+}

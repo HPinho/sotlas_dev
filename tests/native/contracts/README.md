@@ -182,4 +182,6 @@ invalid operands. A packed-bit reference checks all 3,937 pairs of binary
 texts up to six bytes and patterns up to four.
 Local byte views cover aliasing, nested subslices, lexical scope, checked
 indexing, evaluation order, deferred calls across propagation and rejection
-of mutation and escapes. The suite has 324 contracts.
+of mutation and escapes. Conditional view contracts check lazy branch
+evaluation, forwarding, read-only projections and traps at the view boundary.
+The suite has 333 contracts.

@@ -1,0 +1,6 @@
+module byte_select_bounds;
+
+pub fn main_entry()->u32 {
+    let view:&[u8]=if true { "x" } else { "xyz" };
+    return "abc"[1..2][view.length] as u32;
+}

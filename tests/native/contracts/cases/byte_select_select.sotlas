@@ -1,0 +1,18 @@
+module byte_select_select;
+
+fn score(view:&[u8])->usize {
+    return view.length + (view[0] as usize);
+}
+fn run(pick:bool,other:&[u8])->usize {
+    let data:[u8;4]=[97,98,99,100];
+    let view:&[u8]=if pick { data[1..] } else { other };
+    return score(view)+score(if pick { "x" } else { data });
+}
+pub fn main_entry()->u32 {
+    if run(true,"yz")!=222 || run(false,"yz")!=224 { return 1; }
+    let mut data:[u8;3]=[97,98,99];
+    let alias:&[u8]=if true { data } else { "xyz" };
+    data[0]=0;
+    if alias[0]!=0 { return 2; }
+    return 0;
+}

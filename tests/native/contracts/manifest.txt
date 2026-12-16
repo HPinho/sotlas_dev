@@ -323,3 +323,12 @@ reject byte_binding_pointer cases/byte_binding_pointer.sotlas
 reject byte_binding_return cases/byte_binding_return.sotlas
 reject byte_binding_reassign cases/byte_binding_reassign.sotlas
 pass byte_binding_cleanup cases/byte_binding_cleanup.sotlas
+pass byte_select_select cases/byte_select_select.sotlas
+pass byte_select_lazy cases/byte_select_lazy.sotlas
+pass byte_select_projection cases/byte_select_projection.sotlas
+trap byte_select_bounds cases/byte_select_bounds.sotlas
+reject byte_select_mismatch cases/byte_select_mismatch.sotlas
+reject byte_select_escape cases/byte_select_escape.sotlas
+reject byte_select_write cases/byte_select_write.sotlas
+reject byte_select_addr cases/byte_select_addr.sotlas
+reject byte_select_field cases/byte_select_field.sotlas

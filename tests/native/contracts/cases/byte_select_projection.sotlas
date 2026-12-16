@@ -1,0 +1,10 @@
+module byte_select_projection;
+
+pub fn main_entry()->u32 {
+    let word:&[u8]="a\0bc";
+    if "abc"[1..].length!=2 || word[1..][0]!=0 { return 1; }
+    let code:u8=(if word.length==4 { word[2..] } else { "x"[9..] })[0];
+    let size:usize=(if code==98 { "abcd"[1..] } else { "" }).length;
+    if code!=98 || size!=3 { return 2; }
+    return 0;
+}
