@@ -1,0 +1,19 @@
+module byte_loop_stride;
+
+static mut calls:u32=0;
+fn step()->u32 { unsafe{calls+=1;} return 2; }
+pub fn main_entry()->u32 {
+    let view:&[u8]="abcde";
+    let mut offsets:u32=0;
+    for index, byte in view by -step() {
+        if byte as u32!=97+index { return 1; }
+        offsets=offsets*10+index+1;
+    }
+    if offsets!=531 || unsafe{calls}!=1 { return 2; }
+    offsets=0;
+    for index, byte in view by 4294967295 {
+        offsets+=index+(byte as u32);
+    }
+    if offsets!=97 { return 3; }
+    return 0;
+}

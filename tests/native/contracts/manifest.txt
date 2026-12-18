@@ -332,3 +332,11 @@ reject byte_select_escape cases/byte_select_escape.sotlas
 reject byte_select_write cases/byte_select_write.sotlas
 reject byte_select_addr cases/byte_select_addr.sotlas
 reject byte_select_field cases/byte_select_field.sotlas
+pass byte_loop_values cases/byte_loop_values.sotlas
+pass byte_loop_stride cases/byte_loop_stride.sotlas
+pass byte_loop_patterns cases/byte_loop_patterns.sotlas
+pass byte_loop_cleanup cases/byte_loop_cleanup.sotlas
+trap byte_loop_bounds cases/byte_loop_bounds.sotlas
+trap byte_loop_zero cases/byte_loop_zero.sotlas
+reject byte_loop_raw cases/byte_loop_raw.sotlas
+reject byte_loop_immutable cases/byte_loop_immutable.sotlas

@@ -1,0 +1,12 @@
+module byte_loop_patterns;
+
+pub fn main_entry()->u32 {
+    let mut total:u32=0;
+    for match n in "abca"[..] if n!=97 {
+        for index, digit in "12"[..] {
+            total+=(n as u32)+(digit as u32)+index;
+        }
+    } else { total+=1; }
+    if total!=595 { return 1; }
+    return 0;
+}

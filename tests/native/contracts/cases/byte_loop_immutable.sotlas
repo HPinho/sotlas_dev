@@ -1,0 +1,8 @@
+module byte_loop_immutable;
+
+pub fn main_entry()->u32 {
+    for byte in "abc" {
+        byte=0;
+    }
+    return 0;
+}

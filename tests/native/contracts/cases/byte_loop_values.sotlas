@@ -1,0 +1,24 @@
+module byte_loop_values;
+
+fn count(view:&[u8])->u32 {
+    let mut total:u32=0;
+    for offset, mut byte in view {
+        byte+=1;
+        total+=(byte as u32)+offset;
+    }
+    return total;
+}
+pub fn main_entry()->u32 {
+    if count("a\0b")!=201 { return 1; }
+    let mut data:[u8;3]=[1,2,3];
+    let mut total:u32=0;
+    for byte in data[..] {
+        total=total*10+(byte as u32);
+        data[1]=9;
+    }
+    if total!=193 { return 2; }
+    for byte in "a\0b" {
+        if byte==0 { return 0; }
+    }
+    return 3;
+}

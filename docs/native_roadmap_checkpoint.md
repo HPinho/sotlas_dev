@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1500](https://github.com/HPinho/sotlas_dev/actions/runs/49521960041)
-passed for `16f0db08a9c55b16499e27b1c6a7c002193067dc`.
+[CI #1504](https://github.com/HPinho/sotlas_dev/actions/runs/49878801864)
+passed for `adb819902a288bdfac50781a1f9c744a776cc6cf`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -73,6 +73,7 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Byte subslices | Pass a half-open range from a fixed byte array, an existing byte-view parameter or a string literal to an internal `&[u8]` parameter. The native compiler checks bounds and constructs a borrowed descriptor. |
 | Local byte views | Bind a string literal, a fixed byte array, an existing view or a checked subslice to an immutable local with explicit type `&[u8]`. Chain half-open ranges, read bytes and length, search the view or pass it to an internal byte-view parameter. Aliases refer to the same bytes, so writes through the original mutable array are visible. View bindings cannot be reassigned, converted to raw pointers, or returned. |
 | Conditional byte views | Select between two byte sources with an `if` expression when binding a view, forwarding it to an internal function or querying it. Only the selected branch runs, including any range bounds. Read a subview's length or index it directly without naming a local first. These projections yield read-only values, and indexing is checked against the selected view's length. |
+| Byte view iteration | Use `for` or `for match` on borrowed views, checked subslices and string literals. The loop fixes the view's bounds at entry and reads each byte at the time it visits it. Item bindings hold a copy, and optional `u32` indices are relative to the view. Forward and reverse strides, guards, completion blocks and deferred work use the existing loop rules. |
 | Byte comparisons | `bytes_len!` returns a byte count. `bytes_equal!`, `bytes_starts_with!`, `bytes_ends_with!` and `bytes_contains!` return booleans. Operands may be string literals, fixed byte arrays, borrowed byte parameters or checked subslices. Embedded zero bytes count as data. |
 | Byte searches | `bytes_find!` and `bytes_rfind!` return the first and last byte offsets relative to the supplied view, or the maximum `usize` on a miss. `bytes_count!` counts non-overlapping matches from the left. An empty pattern matches at both ends and counts as zero occurrences. The compiler emits the loops directly and evaluates each operand once, left to right. |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
@@ -141,6 +142,21 @@ This does not declare the preview ready for release. Its six launch gates are
 tracked in the [preview roadmap](preview_launch_roadmap.md).
 
 ## Next closure priorities
+
+### Strings and slices in the native frontend
+
+Six of the eight capabilities tracked here have executable contracts.
+
+1. [x] Borrowed byte parameters, length and checked reads.
+2. [x] Checked half-open subslices.
+3. [x] Comparison and search over byte views.
+4. [x] Lexical immutable byte view bindings.
+5. [x] Conditional view selection and direct reads from subviews.
+6. [x] Iteration over byte views with indices, strides and patterns.
+7. [ ] Native language text values with Unicode scalar operations.
+8. [ ] General slice types, ownership and lifetimes across storage and returns.
+
+### Remaining priorities
 
 1. Expand native language values: strings/slices, payload enums and error paths
    with concrete source-to-machine-code execution gates.

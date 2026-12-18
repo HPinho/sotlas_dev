@@ -1,0 +1,19 @@
+module byte_loop_cleanup;
+
+static mut trace:u32=0;
+static mut bounds:u32=0;
+fn begin()->usize { unsafe{bounds+=1;} return 1; }
+fn mark(value:u32)->void { unsafe{trace=trace*10+value;} }
+pub fn main_entry()->u32 {
+    for i, byte in "abcd"[begin()..] {
+        defer mark(i+1);
+        if byte==98 { continue; }
+        if byte==99 { break; }
+        return 1;
+    } else { mark(8); }
+    for byte in "z"[1..] by -2 {
+        return 2;
+    } else { mark(4); }
+    if unsafe{trace}!=124 || unsafe{bounds}!=1 { return 3; }
+    return 0;
+}

@@ -1,0 +1,7 @@
+module byte_loop_zero;
+
+fn step()->u32 { return 0; }
+pub fn main_entry()->u32 {
+    for byte in "" by step() { return byte as u32; }
+    return 0;
+}

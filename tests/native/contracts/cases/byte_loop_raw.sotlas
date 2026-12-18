@@ -1,0 +1,7 @@
+module byte_loop_raw;
+
+pub fn main_entry()->u32 {
+    let ptr:*const u8="abc";
+    for byte in ptr { return byte as u32; }
+    return 0;
+}

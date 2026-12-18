@@ -723,7 +723,8 @@ impl Sema {
         let mut node_index: usize = 1;
         while node_index < node_count {
             let node: AstNode = unsafe { *(nodes + node_index) };
-            if node.kind == AstKind::ExprArrayLength {
+            if node.kind == AstKind::ExprArrayLength
+                && !self.byte_loop_binding(nodes,node_count,node.first_child,source,source_len) {
                 let typ: usize = self.infer_expression_type_ref(nodes,node_count,node.first_child,source,source_len);
                 if typ == 0 || typ >= node_count { return self.reject_node(node); }
                 let array: AstNode = unsafe{*(nodes+typ)};
@@ -1101,10 +1102,36 @@ impl Sema {
         index: usize, source: *const u8, length: usize) -> bool {
         if index == 0 || index >= count { return false; }
         let declaration: AstNode = unsafe{*(nodes+index)};
+        if declaration.kind == AstKind::LetStmt && declaration.int_value == 3 {
+            return self.byte_loop_source(nodes,count,declaration.first_child,source,length);
+        }
         return declaration.kind == AstKind::LetStmt && declaration.int_value == 0
             && declaration.parent != 0 && declaration.parent < count
             && unsafe{(*(nodes+declaration.parent)).kind} == AstKind::Block
             && self.byte_view_type(nodes,count,declaration.first_child,source,length);
+    }
+
+    pub fn byte_loop_source(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> bool {
+        if index == 0 || index >= count { return false; }
+        let node: AstNode = unsafe{*(nodes+index)};
+        return node.kind == AstKind::ExprByteSlice || self.byte_view_literal(node,source,length)
+            || self.byte_view_binding(nodes,count,index,source,length) != 0;
+    }
+
+    // The parser emits a hidden binding named by the reserved `in` token.
+    // Its descriptor fixes the range at loop entry without copying the bytes.
+    pub fn byte_loop_binding(self: &Self, nodes: *const AstNode, count: usize,
+        index: usize, source: *const u8, length: usize) -> bool {
+        if index == 0 || index >= count { return false; }
+        let name: AstNode = unsafe{*(nodes+index)};
+        if name.kind != AstKind::ExprIdent
+            || !self.source_slice_equals(source,length,name.str_offset,name.str_len,"in",2) { return false; }
+        let binding: usize = self.find_visible_binding(nodes,count,index,source,length);
+        if binding == 0 { return false; }
+        let declaration: AstNode = unsafe{*(nodes+binding)};
+        return declaration.kind == AstKind::LetStmt && declaration.int_value == 3
+            && self.byte_loop_source(nodes,count,declaration.first_child,source,length);
     }
 
     pub fn check_byte_view_local(self: &Self, nodes: *const AstNode, count: usize,

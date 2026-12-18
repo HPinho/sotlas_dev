@@ -3338,7 +3338,8 @@ impl ScalarLowering {
         if (!self.has_byte_views && !self.has_local_byte_views) || index == 0 || index >= self.node_count
             || unsafe{(*(self.nodes+index)).kind} != AstKind::ExprIdent { return false; }
         let sem: Sema = Sema::new();
-        return sem.byte_view_binding(self.nodes,self.node_count,index,self.source,self.source_len) != 0;
+        return sem.byte_view_binding(self.nodes,self.node_count,index,self.source,self.source_len) != 0
+            || sem.byte_loop_binding(self.nodes,self.node_count,index,self.source,self.source_len);
     }
 
     pub fn byte_view_parameter_at(self: &Self, function: usize, ordinal: u32) -> bool {
@@ -3630,7 +3631,13 @@ impl ScalarLowering {
             return length;
         }
         if typ != TargetTypeTag::Invalid && typ != TargetTypeTag::U8 { return 0; }
-        let position:u32=self.lower_expression(base.next_sibling,TargetTypeTag::U64,first_parameter,parameter_count);
+        let mut position:u32=0;
+        if node.int_value == 1 {
+            let cursor: u32 = self.lower_expression(base.next_sibling,TargetTypeTag::U32,first_parameter,parameter_count);
+            position = self.byte_loop_cast(cursor,TargetTypeTag::U64,index);
+        } else {
+            position = self.lower_expression(base.next_sibling,TargetTypeTag::U64,first_parameter,parameter_count);
+        }
         if position == 0 || unsafe{(*(self.values+position as usize-1)).type_tag} != TargetTypeTag::U64 { return 0; }
         let condition:u32=self.append_value(TargetTypeTag::Bool,0,0);
         let operands:u32=self.operand_count as u32;
@@ -3647,6 +3654,15 @@ impl ScalarLowering {
             || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,first,2,index) { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=1;}
         return self.cfg_payload_load(address,TargetTypeTag::U8,index);
+    }
+
+    pub fn byte_loop_cast(mut self: &mut Self, value: u32, typ: TargetTypeTag, index: usize) -> u32 {
+        if value == 0 { return 0; }
+        let first: u32 = self.operand_count as u32;
+        let result: u32 = self.append_value(typ,0,0);
+        if result == 0 || !self.append_operand(value)
+            || !self.append_instruction(TargetOpcode::IntCast,result,typ,first,1,index) { return 0; }
+        return result;
     }
 
     pub fn lower_expression(
@@ -3718,8 +3734,15 @@ impl ScalarLowering {
             }
         }
         if expression.kind == AstKind::ExprArrayLength && !self.constant_evaluation {
+            if type_tag != TargetTypeTag::Invalid && type_tag != TargetTypeTag::U32 { return 0; }
+            if self.byte_view_use(expression.first_child) {
+                let descriptor: u32 = self.byte_view_base(expression.first_child,first_parameter,parameter_count);
+                if descriptor == 0 { return 0; }
+                let length: u32 = self.query_length(descriptor,expression_index);
+                return self.byte_loop_cast(length,TargetTypeTag::U32,expression_index);
+            }
             let typ: usize = self.array_subject_type(expression.first_child);
-            if typ == 0 || (type_tag != TargetTypeTag::Invalid && type_tag != TargetTypeTag::U32) { return 0; }
+            if typ == 0 { return 0; }
             let declared: AstNode = unsafe{*(self.nodes+typ)};
             let count: usize = self.parse_array_element_count(declared.str_offset,declared.str_len);
             if declared.int_value != 0 || count == 0 || count > 4096 { return 0; }
@@ -8673,29 +8696,36 @@ impl ScalarLowering {
             if first.kind == AstKind::TypeRef { type_index = stmt.first_child; value_index = first.next_sibling; }
             if value_index == 0 || value_index >= self.node_count { return self.reject(index); }
             let value_node: AstNode = unsafe { *(self.nodes + value_index) };
+            if stmt.int_value == 3 || (first.kind == AstKind::TypeRef && first.str_len >= 5
+                && unsafe{*(self.source+first.str_offset)} == 38) {
+                let sem: Sema = Sema::new();
+                if sem.byte_view_initializer(self.nodes,self.node_count,index,self.source,self.source_len) {
+                    let descriptor: u32 = self.byte_view_argument(value_index,first_parameter,parameter_count);
+                    if descriptor == 0 { return self.reject(value_index); }
+                    if stmt.int_value == 3 {
+                        // A view loop uses the existing u32 cursor and stride ABI.
+                        let length: u32 = self.query_length(descriptor,index);
+                        let limit: u32 = self.byte_view_count(4294967295,index);
+                        if !self.byte_slice_bound(length,limit,index) { return self.reject(index); }
+                    }
+                    let slot: usize = self.local_count;
+                    self.local_name_offsets[slot] = stmt.str_offset;
+                    self.local_name_lens[slot] = stmt.str_len;
+                    self.local_value_ids[slot] = descriptor;
+                    self.local_struct_ids[slot] = 0;
+                    self.local_storage_types[slot] = 0;
+                    self.local_array_types[slot] = 0;
+                    self.local_array_counts[slot] = 0;
+                    self.local_count = slot + 1;
+                    self.has_local_byte_views = true;
+                    return true;
+                }
+            }
             let mut struct_id: u32 = 0;
             if type_index == 0 && (value_node.kind == AstKind::ExprCall || value_node.kind == AstKind::TryExpr
                 || stmt.int_value == 3) { type_index=self.array_subject_type(value_index); }
             if type_index != 0 {
                 let declared: AstNode = unsafe { *(self.nodes + type_index) };
-                if declared.str_len >= 5 && unsafe{*(self.source+declared.str_offset)} == 38 {
-                    let sem: Sema = Sema::new();
-                    if sem.byte_view_type(self.nodes,self.node_count,type_index,self.source,self.source_len) {
-                        let descriptor: u32 = self.byte_view_argument(value_index,first_parameter,parameter_count);
-                        if descriptor == 0 { return self.reject(value_index); }
-                        let slot: usize = self.local_count;
-                        self.local_name_offsets[slot] = stmt.str_offset;
-                        self.local_name_lens[slot] = stmt.str_len;
-                        self.local_value_ids[slot] = descriptor;
-                        self.local_struct_ids[slot] = 0;
-                        self.local_storage_types[slot] = 0;
-                        self.local_array_types[slot] = 0;
-                        self.local_array_counts[slot] = 0;
-                        self.local_count = slot + 1;
-                        self.has_local_byte_views = true;
-                        return true;
-                    }
-                }
                 struct_id = self.find_struct(declared.str_offset, declared.str_len);
                 if declared.str_len != 0
                     && unsafe { *(self.source + declared.str_offset) } == 91 {

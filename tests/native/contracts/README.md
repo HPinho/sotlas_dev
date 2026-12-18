@@ -184,4 +184,6 @@ Local byte views cover aliasing, nested subslices, lexical scope, checked
 indexing, evaluation order, deferred calls across propagation and rejection
 of mutation and escapes. Conditional view contracts check lazy branch
 evaluation, forwarding, read-only projections and traps at the view boundary.
-The suite has 333 contracts.
+Byte view loops cover current-byte reads after source mutation, indexed and
+strided traversal, pattern guards, empty views, deferred work, early exits and
+invalid inputs. The suite has 341 contracts.
