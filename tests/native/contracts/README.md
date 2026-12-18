@@ -186,4 +186,7 @@ of mutation and escapes. Conditional view contracts check lazy branch
 evaluation, forwarding, read-only projections and traps at the view boundary.
 Byte view loops cover current-byte reads after source mutation, indexed and
 strided traversal, pattern guards, empty views, deferred work, early exits and
-invalid inputs. The suite has 341 contracts.
+invalid inputs. Unicode scalar queries check each of the 65,536 two-byte
+inputs, the UTF-8 width boundaries, malformed sequences, embedded NUL, byte
+offsets and the order of operand evaluation across error propagation.
+The suite has 350 contracts.

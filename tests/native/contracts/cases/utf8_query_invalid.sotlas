@@ -1,0 +1,16 @@
+module utf8_query_invalid;
+
+fn rejected(view:&[u8])->bool {
+    let missing:usize=18446744073709551615;
+    return !utf8_valid!(view) && utf8_count!(view)==missing
+        && utf8_scalar_at!(view,0)==missing && utf8_offset_at!(view,0)==missing;
+}
+pub fn main_entry()->u32 {
+    if !rejected("x\xFF") || !rejected("\x80") || !rejected("\xC0\x80")
+        || !rejected("\xC2") || !rejected("\xC2a") { return 1; }
+    if !rejected("\xE0\x9F\xBF") || !rejected("\xED\xA0\x80")
+        || !rejected("\xED\xBF\xBF") || !rejected("\xE2\x82") { return 2; }
+    if !rejected("\xF0\x8F\xBF\xBF") || !rejected("\xF4\x90\x80\x80")
+        || !rejected("\xF5\x80\x80\x80") || !rejected("\xF0\x90\x80") { return 3; }
+    return 0;
+}

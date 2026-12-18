@@ -340,3 +340,12 @@ trap byte_loop_bounds cases/byte_loop_bounds.sotlas
 trap byte_loop_zero cases/byte_loop_zero.sotlas
 reject byte_loop_raw cases/byte_loop_raw.sotlas
 reject byte_loop_immutable cases/byte_loop_immutable.sotlas
+pass utf8_query_scalars cases/utf8_query_scalars.sotlas
+pass utf8_query_limits cases/utf8_query_limits.sotlas
+pass utf8_query_invalid cases/utf8_query_invalid.sotlas
+pass utf8_query_order cases/utf8_query_order.sotlas
+pass utf8_query_pairs cases/utf8_query_pairs.sotlas
+reject utf8_query_width cases/utf8_query_width.sotlas
+reject utf8_query_raw cases/utf8_query_raw.sotlas
+reject utf8_query_index_type cases/utf8_query_index_type.sotlas
+syntax utf8_query_arity cases/utf8_query_arity.sotlas

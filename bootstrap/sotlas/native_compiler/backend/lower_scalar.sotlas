@@ -3524,11 +3524,179 @@ impl ScalarLowering {
         return self.cfg_pattern_branch(condition,yes,no,index);
     }
 
+    // Decode one scalar at a time. Validate before publishing a result, even
+    // when the requested index is in an otherwise valid prefix.
+    pub fn lower_utf8_query(mut self: &mut Self, index: usize, node: AstNode,
+        expected: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
+        let op: i64 = node.int_value;
+        let word: TargetTypeTag = TargetTypeTag::U64;
+        let mut result_type: TargetTypeTag = word;
+        if op == 9 { result_type = TargetTypeTag::Bool; }
+        if op > 12 || self.constant_evaluation || !self.structured_cfg
+            || (expected != TargetTypeTag::Invalid && expected != result_type) { return 0; }
+        let view: u32 = self.byte_view_argument(node.first_child,first_parameter,parameter_count);
+        if view == 0 { return 0; }
+        let mut requested: u32 = 0;
+        if op >= 11 {
+            let at: usize = unsafe{(*(self.nodes+node.first_child)).next_sibling};
+            requested = self.lower_expression(at,word,first_parameter,parameter_count);
+            if requested == 0 || unsafe{(*(self.values+requested as usize-1)).type_tag} != word { return 0; }
+        }
+        let length: u32 = self.query_length(view,index);
+        let bytes: u32 = self.cfg_payload_load(view,TargetTypeTag::Pointer,index);
+        let storage: u32 = self.append_value(TargetTypeTag::Pointer,0,0);
+        if length == 0 || bytes == 0 || storage == 0
+            || !self.append_instruction(TargetOpcode::AllocStack,storage,TargetTypeTag::Pointer,0,0,index) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=56;}
+        let count_slot: u32 = self.payload_address(storage,8,index);
+        let result_slot: u32 = self.payload_address(storage,16,index);
+        let width_slot: u32 = self.payload_address(storage,24,index);
+        let minimum_slot: u32 = self.payload_address(storage,32,index);
+        let scalar_slot: u32 = self.payload_address(storage,40,index);
+        let position_slot: u32 = self.payload_address(storage,48,index);
+        let zero: u32 = self.word_literal(word,0,index);
+        let one: u32 = self.word_literal(word,1,index);
+        let missing: u32 = self.word_literal(word,18446744073709551615,index);
+        if !self.cfg_store(storage,zero,word,index) || !self.cfg_store(count_slot,zero,word,index)
+            || !self.cfg_store(result_slot,missing,word,index) { return 0; }
+
+        let scan: u32 = self.cfg_reserve_block();
+        let lead_block: u32 = self.cfg_reserve_block();
+        let configured: u32 = self.cfg_reserve_block();
+        let continuation: u32 = self.cfg_reserve_block();
+        let read: u32 = self.cfg_reserve_block();
+        let check_high: u32 = self.cfg_reserve_block();
+        let accumulate: u32 = self.cfg_reserve_block();
+        let check_scalar: u32 = self.cfg_reserve_block();
+        let check_maximum: u32 = self.cfg_reserve_block();
+        let check_surrogate_low: u32 = self.cfg_reserve_block();
+        let check_surrogate_high: u32 = self.cfg_reserve_block();
+        let complete: u32 = self.cfg_reserve_block();
+        let next_scalar: u32 = self.cfg_reserve_block();
+        let valid: u32 = self.cfg_reserve_block();
+        let invalid: u32 = self.cfg_reserve_block();
+        let done: u32 = self.cfg_reserve_block();
+
+        if !self.cfg_jump(scan,index) { return 0; }
+        self.cfg_begin(scan);
+        let start: u32 = self.cfg_payload_load(storage,word,index);
+        if !self.query_branch(start,length,88,lead_block,valid,index) { return 0; }
+        self.cfg_begin(lead_block);
+        let first_byte: u32 = self.query_byte(bytes,start,index);
+        let lead: u32 = self.byte_loop_cast(first_byte,word,index);
+        let limits: [u64;4] = [128,224,240,245];
+        let masks: [u64;4] = [127,31,15,7];
+        let minima: [u64;4] = [0,128,2048,65536];
+        let mut kind: usize = 0;
+        while kind < 4 {
+            if kind == 1 {
+                // Continuations and the overlong lead bytes C0 and C1 cannot
+                // start a scalar.
+                let legal_lead: u32 = self.cfg_reserve_block();
+                let minimum_lead: u32 = self.word_literal(word,194,index);
+                if !self.query_branch(minimum_lead,lead,89,legal_lead,invalid,index) { return 0; }
+                self.cfg_begin(legal_lead);
+            }
+            let configure: u32 = self.cfg_reserve_block();
+            let mut next: u32 = invalid;
+            if kind < 3 { next = self.cfg_reserve_block(); }
+            let limit: u32 = self.word_literal(word,limits[kind],index);
+            if !self.query_branch(lead,limit,88,configure,next,index) { return 0; }
+            self.cfg_begin(configure);
+            let mask: u32 = self.word_literal(word,masks[kind],index);
+            let partial: u32 = self.lower_arithmetic_values(92,word,lead,mask,index);
+            let width: u32 = self.word_literal(word,kind as u64+1,index);
+            let minimum: u32 = self.word_literal(word,minima[kind],index);
+            if !self.cfg_store(scalar_slot,partial,word,index) || !self.cfg_store(width_slot,width,word,index)
+                || !self.cfg_store(minimum_slot,minimum,word,index) || !self.cfg_jump(configured,index) { return 0; }
+            if kind < 3 { self.cfg_begin(next); }
+            kind += 1;
+        }
+
+        self.cfg_begin(configured);
+        let width: u32 = self.cfg_payload_load(width_slot,word,index);
+        let remaining: u32 = self.lower_arithmetic_values(81,word,length,start,index);
+        let boundary: u32 = self.cfg_reserve_block();
+        if !self.query_branch(width,remaining,89,boundary,invalid,index) { return 0; }
+        self.cfg_begin(boundary);
+        let end: u32 = self.lower_arithmetic_values(80,word,start,width,index);
+        let first_continuation: u32 = self.lower_arithmetic_values(80,word,start,one,index);
+        if !self.cfg_store(position_slot,first_continuation,word,index) || !self.cfg_jump(continuation,index) { return 0; }
+
+        self.cfg_begin(continuation);
+        let position: u32 = self.cfg_payload_load(position_slot,word,index);
+        if !self.query_branch(position,end,88,read,check_scalar,index) { return 0; }
+        self.cfg_begin(read);
+        let raw: u32 = self.query_byte(bytes,position,index);
+        let byte: u32 = self.byte_loop_cast(raw,word,index);
+        let low: u32 = self.word_literal(word,128,index);
+        let high: u32 = self.word_literal(word,191,index);
+        if !self.query_branch(low,byte,89,check_high,invalid,index) { return 0; }
+        self.cfg_begin(check_high);
+        if !self.query_branch(byte,high,89,accumulate,invalid,index) { return 0; }
+        self.cfg_begin(accumulate);
+        let partial: u32 = self.cfg_payload_load(scalar_slot,word,index);
+        let six: u32 = self.word_literal(word,6,index);
+        let shifted: u32 = self.lower_arithmetic_values(96,word,partial,six,index);
+        let tail: u32 = self.lower_arithmetic_values(81,word,byte,low,index);
+        let combined: u32 = self.lower_arithmetic_values(93,word,shifted,tail,index);
+        let following: u32 = self.lower_arithmetic_values(80,word,position,one,index);
+        if !self.cfg_store(scalar_slot,combined,word,index) || !self.cfg_store(position_slot,following,word,index)
+            || !self.cfg_jump(continuation,index) { return 0; }
+
+        self.cfg_begin(check_scalar);
+        let scalar: u32 = self.cfg_payload_load(scalar_slot,word,index);
+        let minimum: u32 = self.cfg_payload_load(minimum_slot,word,index);
+        if !self.query_branch(minimum,scalar,89,check_maximum,invalid,index) { return 0; }
+        self.cfg_begin(check_maximum);
+        let maximum: u32 = self.word_literal(word,1114111,index);
+        if !self.query_branch(scalar,maximum,89,check_surrogate_low,invalid,index) { return 0; }
+        self.cfg_begin(check_surrogate_low);
+        let surrogate_low: u32 = self.word_literal(word,55296,index);
+        if !self.query_branch(scalar,surrogate_low,88,complete,check_surrogate_high,index) { return 0; }
+        self.cfg_begin(check_surrogate_high);
+        let surrogate_end: u32 = self.word_literal(word,57344,index);
+        if !self.query_branch(scalar,surrogate_end,88,invalid,complete,index) { return 0; }
+
+        self.cfg_begin(complete);
+        let count: u32 = self.cfg_payload_load(count_slot,word,index);
+        if op >= 11 {
+            let capture: u32 = self.cfg_reserve_block();
+            if !self.query_branch(count,requested,86,capture,next_scalar,index) { return 0; }
+            self.cfg_begin(capture);
+            let mut value: u32 = scalar;
+            if op == 12 { value = start; }
+            if !self.cfg_store(result_slot,value,word,index) || !self.cfg_jump(next_scalar,index) { return 0; }
+        } else if !self.cfg_jump(next_scalar,index) { return 0; }
+        self.cfg_begin(next_scalar);
+        let next_count: u32 = self.lower_arithmetic_values(80,word,count,one,index);
+        if !self.cfg_store(count_slot,next_count,word,index) || !self.cfg_store(storage,end,word,index)
+            || !self.cfg_jump(scan,index) { return 0; }
+
+        self.cfg_begin(valid);
+        if op == 9 {
+            if !self.cfg_store(result_slot,one,word,index) { return 0; }
+        } else if op == 10 {
+            let total: u32 = self.cfg_payload_load(count_slot,word,index);
+            if !self.cfg_store(result_slot,total,word,index) { return 0; }
+        }
+        if !self.cfg_jump(done,index) { return 0; }
+        self.cfg_begin(invalid);
+        let mut failed: u32 = missing;
+        if op == 9 { failed = zero; }
+        if !self.cfg_store(result_slot,failed,word,index) || !self.cfg_jump(done,index) { return 0; }
+        self.cfg_begin(done);
+        let answer: u32 = self.cfg_payload_load(result_slot,word,index);
+        if op == 9 { return self.append_match_compare(answer,word,1,86,index); }
+        return answer;
+    }
+
     // Scan the two borrowed descriptors without copying their contents.
     // Keep only a result, candidate distance and byte offset on the stack.
     pub fn lower_byte_query(mut self:&mut Self,index:usize,node:AstNode,expected:TargetTypeTag,
         first_parameter:usize,parameter_count:usize)->u32 {
         let op:i64=node.int_value;
+        if op >= 9 { return self.lower_utf8_query(index,node,expected,first_parameter,parameter_count); }
         let word:TargetTypeTag=TargetTypeTag::U64;
         let mut typ:TargetTypeTag=word;
         if op<=4 { typ=TargetTypeTag::Bool; }
@@ -5547,7 +5715,7 @@ impl ScalarLowering {
             return TargetTypeTag::U8;
         }
         if expression.kind==AstKind::ExprByteQuery {
-            if expression.int_value<=4 { return TargetTypeTag::Bool; }
+            if expression.int_value<=4 || expression.int_value==9 { return TargetTypeTag::Bool; }
             return TargetTypeTag::U64;
         }
         if expression.kind==AstKind::ExprWordOp { return self.type_tag_for(expression.first_child); }

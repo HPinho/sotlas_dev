@@ -1,0 +1,16 @@
+module utf8_query_order;
+
+enum Index { Ok(usize), Err(u32) }
+static mut trace:u32=0;
+fn start()->usize { unsafe{trace=trace*10+1;} return 1; }
+fn ordinal()->usize { unsafe{trace=trace*10+2;} return 0; }
+fn run(index:Index)->Index {
+    defer { unsafe{trace=trace*10+3;} }
+    return Index::Ok(utf8_scalar_at!("abc"[start()..],index?));
+}
+pub fn main_entry()->u32 {
+    if utf8_scalar_at!("abc"[start()..],ordinal())!=98 || unsafe{trace}!=12 { return 1; }
+    let Index::Err(code)=run(Index::Err(7)) else { return 2; };
+    if code!=7 || unsafe{trace}!=1213 { return 3; }
+    return 0;
+}

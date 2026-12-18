@@ -1,0 +1,7 @@
+module utf8_query_raw;
+
+pub fn main_entry()->u32 {
+    let raw:*const u8="a";
+    if utf8_valid!(raw) { return 1; }
+    return 0;
+}

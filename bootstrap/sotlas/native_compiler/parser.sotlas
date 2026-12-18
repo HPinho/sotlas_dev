@@ -2012,6 +2012,10 @@ impl Parser {
         if self.token_word(name,"bytes_rfind",11) { return 6; }
         if self.token_word(name,"bytes_count",11) { return 7; }
         if self.token_word(name,"bytes_len",9) { return 8; }
+        if self.token_word(name,"utf8_valid",10) { return 9; }
+        if self.token_word(name,"utf8_count",10) { return 10; }
+        if self.token_word(name,"utf8_scalar_at",14) { return 11; }
+        if self.token_word(name,"utf8_offset_at",14) { return 12; }
         return 0;
     }
 
@@ -2024,7 +2028,7 @@ impl Parser {
         unsafe{(*(self.nodes+query)).int_value=operation;}
         let input:usize=self.parse_expression();
         if !self.append_child(query,input) { self.reject_current();return 0; }
-        if operation!=8 {
+        if operation<8 || operation>=11 {
             self.expect(TokenKind::Comma);
             if self.error_count!=0 { return 0; }
             let needle:usize=self.parse_expression();

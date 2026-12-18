@@ -753,14 +753,16 @@ impl Sema {
                 while argument!=0 {
                     if argument>=node_count || arity>=2 { return self.reject_node(node); }
                     let input:AstNode=unsafe{*(nodes+argument)};
-                    if !self.byte_view_source(nodes,node_count,argument,source,source_len,0) {
+                    if (arity == 0 || node.int_value < 8)
+                        && !self.byte_view_source(nodes,node_count,argument,source,source_len,0) {
                         return self.reject_node(input);
                     }
                     argument=input.next_sibling;
                     arity+=1;
                 }
-                if node.int_value<1 || node.int_value>8 || (node.int_value==8 && arity!=1)
-                    || (node.int_value!=8 && arity!=2) { return self.reject_node(node); }
+                let unary: bool = node.int_value >= 8 && node.int_value <= 10;
+                if node.int_value < 1 || node.int_value > 12 || (unary && arity != 1)
+                    || (!unary && arity != 2) { return self.reject_node(node); }
             }
             if node.kind == AstKind::ExprByteSlice
                 && !self.check_byte_slice(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
@@ -1183,7 +1185,9 @@ impl Sema {
         if expression.kind == AstKind::ExprConditional && expression.first_child != index {
             return self.check_byte_view_use(nodes,count,parent,source,length);
         }
-        if expression.kind==AstKind::ExprByteQuery { return true; }
+        if expression.kind == AstKind::ExprByteQuery {
+            return expression.int_value < 8 || expression.first_child == index;
+        }
         if self.byte_view_initializer(nodes,count,parent,source,length) { return true; }
         if expression.first_child == index {
             if expression.kind==AstKind::ExprByteSlice { return true; }

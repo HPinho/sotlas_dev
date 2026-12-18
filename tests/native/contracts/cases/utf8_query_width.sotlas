@@ -1,0 +1,6 @@
+module utf8_query_width;
+
+pub fn main_entry()->u32 {
+    let index:u32=0;
+    return utf8_scalar_at!("a",index) as u32;
+}

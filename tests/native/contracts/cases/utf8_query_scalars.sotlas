@@ -1,0 +1,19 @@
+module utf8_query_scalars;
+
+fn inspect(text:&[u8])->u32 {
+    if !utf8_valid!(text) || utf8_count!(text)!=5 { return 1; }
+    if utf8_scalar_at!(text,0)!=65 || utf8_scalar_at!(text,1)!=0 { return 2; }
+    if utf8_scalar_at!(text,2)!=233 || utf8_scalar_at!(text,3)!=8364
+        || utf8_scalar_at!(text,4)!=128578 { return 3; }
+    if utf8_offset_at!(text,2)!=2 || utf8_offset_at!(text,3)!=4
+        || utf8_offset_at!(text,4)!=7 { return 4; }
+    let missing:usize=18446744073709551615;
+    if utf8_offset_at!(text,5)!=missing || utf8_scalar_at!(text,missing)!=missing { return 5; }
+    if !utf8_valid!(text[2..4]) || utf8_count!(text[2..4])!=1 || utf8_valid!(text[3..]) { return 6; }
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let text:&[u8]="A\0\u{E9}\u{20AC}\u{1F642}";
+    if !utf8_valid!("") || utf8_count!("")!=0 || utf8_scalar_at!("",0)!=18446744073709551615 { return 7; }
+    return inspect(text);
+}

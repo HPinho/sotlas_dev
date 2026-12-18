@@ -1,0 +1,23 @@
+module utf8_query_pairs;
+
+pub fn main_entry()->u32 {
+    let mut pair:[u8;2]=[0,0];
+    let mut x:u32=0;
+    while x<256 {
+        pair[0]=x as u8;
+        let mut y:u32=0;
+        while y<256 {
+            pair[1]=y as u8;
+            let ascii:bool=x<128 && y<128;
+            let double:bool=x>=194 && x<=223 && y>=128 && y<=191;
+            if utf8_valid!(pair)!=(ascii || double) { return 1; }
+            if double {
+                let expected:usize=((x-192)*64+y-128) as usize;
+                if utf8_scalar_at!(pair,0)!=expected || utf8_count!(pair)!=1 { return 2; }
+            }
+            y+=1;
+        }
+        x+=1;
+    }
+    return 0;
+}
