@@ -1,0 +1,14 @@
+module mutable_slice_distinct;
+
+fn swap(first:&mut [u16],second:&mut [u16])->void {
+    let value:u16=first[0];
+    first[0]=second[0];
+    second[0]=value;
+}
+pub fn main_entry()->u32 {
+    let mut first:[u16;1]=[225];
+    let mut second:[u16;1]=[407];
+    swap(first,second);
+    if first[0]!=407 || second[0]!=225 { return 1; }
+    return 0;
+}

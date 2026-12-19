@@ -192,4 +192,7 @@ offsets and the order of operand evaluation across error propagation.
 Scalar slice contracts cover element stride and type mismatches, indexed
 iteration, caller-owned return descriptors, conditional provenance, return
 escapes and transfer conflicts with live or temporary slice loans.
-The suite has 363 contracts.
+Mutable slice contracts cover bounded writes, nested exclusive reborrows,
+alias conflicts in blocks and calls, and return escapes. Record slice
+contracts cover layout, iteration, by-value reads, nominal type checking and
+rejection of pointer-bearing records. The suite has 381 contracts.

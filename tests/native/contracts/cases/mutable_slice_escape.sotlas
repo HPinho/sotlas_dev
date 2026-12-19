@@ -1,0 +1,4 @@
+module mutable_slice_escape;
+
+fn escape(view:&mut [u32])->&mut [u32] { return view; }
+pub fn main_entry()->u32 { return 0; }

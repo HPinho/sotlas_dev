@@ -1,0 +1,12 @@
+module record_slice_read;
+
+struct Entry { pub kind:u16; pub payload:u32; pub stamp:u64; }
+fn suffix(entries:&[Entry])->&[Entry] { return entries[1..]; }
+fn pick(entries:&[Entry])->Entry { return entries[1]; }
+pub fn main_entry()->u32 {
+    let table:[Entry;3]=[Entry{kind:3,payload:400,stamp:17},Entry{kind:7,payload:800,stamp:23},Entry{kind:9,payload:1200,stamp:31}];
+    let rows:&[Entry]=suffix(table);
+    let row:Entry=pick(rows);
+    if rows.length!=2 || rows[0].payload!=800 || row.kind!=9 || row.stamp!=31 { return 1; }
+    return 0;
+}

@@ -1,0 +1,5 @@
+module record_slice_pointer;
+
+struct Data { pub pointer:*const u8; }
+fn count(v:&[Data])->usize { return v.length; }
+pub fn main_entry()->u32 { return 0; }

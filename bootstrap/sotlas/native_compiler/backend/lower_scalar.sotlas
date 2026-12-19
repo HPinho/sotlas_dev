@@ -3356,7 +3356,24 @@ impl ScalarLowering {
         if element==10 { return TargetTypeTag::Bool; }
         if element==11 { return TargetTypeTag::F32; }
         if element==12 { return TargetTypeTag::F64; }
+        if element>16 { return TargetTypeTag::Pointer; }
         return TargetTypeTag::Invalid;
+    }
+
+    pub fn slice_element_record(self:&Self,index:usize)->u32 {
+        let sem:Sema=Sema::new();
+        let element:u32=sem.slice_source_element(self.nodes,self.node_count,index,self.source,self.source_len,0);
+        if element<=16 || (element as usize)-16>=self.node_count { return 0; }
+        let declaration:AstNode=unsafe{*(self.nodes+(element as usize)-16)};
+        return self.find_struct(declaration.str_offset,declaration.str_len);
+    }
+
+    pub fn slice_element_stride(self:&Self,index:usize)->u32 {
+        let typ:TargetTypeTag=self.slice_element_tag(index);
+        if typ!=TargetTypeTag::Pointer { return self.scalar_memory_size(typ); }
+        let record:u32=self.slice_element_record(index);
+        if !self.array_record_copyable(record,0) { return 0; }
+        return self.struct_sizes[(record as usize)-1];
     }
 
     pub fn byte_view_parameter_at(self: &Self, function: usize, ordinal: u32) -> bool {
@@ -3444,10 +3461,12 @@ impl ScalarLowering {
         if length == 0 { return 0; }
         let element:TargetTypeTag=self.slice_element_tag(argument);
         if element==TargetTypeTag::Invalid { return 0; }
+        let record:u32=self.slice_element_record(argument);
+        if element==TargetTypeTag::Pointer && !self.array_record_copyable(record,0) { return 0; }
         let slot:usize=self.cfg_find_local(node.str_offset,node.str_len);
         if slot>=self.local_count || self.local_array_counts[slot] as usize!=length
             || self.local_array_types[slot] as TargetTypeTag!=element
-            || self.local_struct_ids[slot]!=0 { return 0; }
+            || self.local_struct_ids[slot]!=record { return 0; }
         let bytes:u32=self.local_value_ids[slot];
         let count:u32=self.byte_view_count(length,argument);
         return self.make_byte_view(bytes,count,argument);
@@ -3501,7 +3520,7 @@ impl ScalarLowering {
         first_parameter:usize,parameter_count:usize)->u32 {
         let base:usize=node.first_child;
         if base==0 || base>=self.node_count { return 0; }
-        let stride:u32=self.scalar_memory_size(self.slice_element_tag(base));
+        let stride:u32=self.slice_element_stride(base);
         if stride==0 { return 0; }
         let descriptor:u32=self.byte_view_argument(base,first_parameter,parameter_count);
         if descriptor==0 { return 0; }
@@ -3831,21 +3850,31 @@ impl ScalarLowering {
 
     pub fn lower_byte_view_read(mut self: &mut Self, index: usize, node: AstNode,
         typ: TargetTypeTag, first_parameter: usize, parameter_count: usize) -> u32 {
-        let base:AstNode=unsafe{*(self.nodes+node.first_child)};
-        let descriptor:u32=self.byte_view_argument(node.first_child,first_parameter,parameter_count);
-        if descriptor == 0 { return 0; }
-        let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
-        if length == 0 { return 0; }
-        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
         if node.kind == AstKind::ExprFieldAccess {
             if typ != TargetTypeTag::Invalid && typ != TargetTypeTag::U64 { return 0; }
             let sem: Sema = Sema::new();
             if !sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"length",6) { return 0; }
-            return length;
+            let descriptor:u32=self.byte_view_argument(node.first_child,first_parameter,parameter_count);
+            if descriptor==0 { return 0; }
+            return self.query_length(descriptor,index);
         }
         let element:TargetTypeTag=self.slice_element_tag(node.first_child);
-        let stride:u32=self.scalar_memory_size(element);
-        if stride==0 || (typ != TargetTypeTag::Invalid && typ != element) { return 0; }
+        if element==TargetTypeTag::Invalid || (typ != TargetTypeTag::Invalid && typ != element) { return 0; }
+        let address:u32=self.slice_index_address(index,node,first_parameter,parameter_count);
+        if address==0 { return 0; }
+        if element==TargetTypeTag::Pointer { return address; }
+        return self.cfg_payload_load(address,element,index);
+    }
+
+    pub fn slice_index_address(mut self:&mut Self,index:usize,node:AstNode,
+        first_parameter:usize,parameter_count:usize)->u32 {
+        let stride:u32=self.slice_element_stride(node.first_child);
+        if stride==0 { return 0; }
+        let base:AstNode=unsafe{*(self.nodes+node.first_child)};
+        let descriptor:u32=self.byte_view_argument(node.first_child,first_parameter,parameter_count);
+        if descriptor==0 { return 0; }
+        let length:u32=self.query_length(descriptor,index);
+        if length==0 { return 0; }
         let mut position:u32=0;
         if node.int_value == 1 {
             let cursor: u32 = self.lower_expression(base.next_sibling,TargetTypeTag::U32,first_parameter,parameter_count);
@@ -3868,7 +3897,7 @@ impl ScalarLowering {
         if bytes == 0 || address == 0 || !self.append_operand(bytes) || !self.append_operand(position)
             || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,first,2,index) { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=stride as u64;}
-        return self.cfg_payload_load(address,element,index);
+        return address;
     }
 
     pub fn byte_loop_cast(mut self: &mut Self, value: u32, typ: TargetTypeTag, index: usize) -> u32 {
@@ -8139,6 +8168,7 @@ impl ScalarLowering {
         if payload != 0 { return payload; }
         if expression.kind == AstKind::ExprMatch { return self.match_record_id(expression_index,depth+1); }
         if expression.kind == AstKind::ExprIndex && expression.first_child != 0 && expression.first_child < self.node_count {
+            if self.byte_view_projection(expression) { return self.slice_element_record(expression.first_child); }
             let temporary: u32 = self.temporary_array_field(expression_index);
             if temporary != 0 { return self.field_array_structs[temporary as usize-1]; }
             let base: AstNode = unsafe { *(self.nodes + expression.first_child) };
@@ -8256,6 +8286,9 @@ impl ScalarLowering {
         if expression_index == 0 || expression_index >= self.node_count || depth >= 64 { return 0; }
         let expression: AstNode = unsafe { *(self.nodes + expression_index) };
         if expression.kind == AstKind::ExprIndex && self.cfg_struct_id(expression_index, depth + 1) != 0 {
+            if self.byte_view_projection(expression) {
+                return self.slice_index_address(expression_index,expression,first_parameter,parameter_count);
+            }
             if self.temporary_array_field(expression_index) != 0 {
                 return self.temporary_array_index_address(expression_index,first_parameter,parameter_count);
             }
@@ -9145,6 +9178,16 @@ impl ScalarLowering {
             let left_index: usize = stmt.first_child;
             if left_index == 0 || left_index >= self.node_count { return self.reject(index); }
             let left: AstNode = unsafe { *(self.nodes + left_index) };
+            if left.kind==AstKind::ExprIndex {
+                let sem:Sema=Sema::new();
+                if sem.mutable_slice_store(self.nodes,self.node_count,stmt,self.source,self.source_len) {
+                    let element:TargetTypeTag=self.slice_element_tag(left.first_child);
+                    let address:u32=self.slice_index_address(left_index,left,first_parameter,parameter_count);
+                    if address==0 { return self.reject(index); }
+                    let value:u32=self.lower_assignment_value(index,address,element,left.next_sibling,first_parameter,parameter_count);
+                    return value!=0 && self.cfg_store(address,value,element,index);
+                }
+            }
             if stmt.int_value != 0 {
                 let sem: Sema = Sema::new();
                 let typ: usize = sem.infer_expression_type_ref(self.nodes,self.node_count,left_index,self.source,self.source_len);

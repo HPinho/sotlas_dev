@@ -1,0 +1,8 @@
+module record_slice_escape;
+
+struct Entry { pub number:u32; }
+fn escape()->&[Entry] {
+    let rows:[Entry;1]=[Entry{number:7}];
+    return rows[..];
+}
+pub fn main_entry()->u32 { return 0; }

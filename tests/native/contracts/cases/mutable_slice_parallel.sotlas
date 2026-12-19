@@ -1,0 +1,10 @@
+module mutable_slice_parallel;
+
+fn edit(first:&mut [u32],second:&mut [u32])->void {
+    first[0]=second[0];
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    edit(data[..1],data[1..]);
+    return 0;
+}

@@ -1,0 +1,8 @@
+module mutable_slice_bounds;
+
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let view:&mut [u32]=data[..1];
+    view[1]=3;
+    return 0;
+}

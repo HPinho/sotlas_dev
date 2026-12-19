@@ -1,0 +1,16 @@
+module mutable_slice_writes;
+
+fn adjust(data:&mut [u32],i:usize)->void {
+    data[i]+=5;
+    data[0..2][1]=data[i]*2;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    {
+        let view:&mut [u32]=data[1..];
+        adjust(view,0);
+        if view[0]!=7 || view[1]!=14 { return 1; }
+    }
+    if data[0]!=1 || data[1]!=7 || data[2]!=14 { return 2; }
+    return 0;
+}

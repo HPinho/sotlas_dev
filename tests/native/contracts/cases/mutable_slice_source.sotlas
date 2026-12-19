@@ -1,0 +1,8 @@
+module mutable_slice_source;
+
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let loan:&mut [u32]=data[..];
+    data[0]=3;
+    return loan[0];
+}

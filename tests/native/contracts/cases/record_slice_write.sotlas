@@ -1,0 +1,9 @@
+module record_slice_write;
+
+struct Entry { pub number:u32; }
+pub fn main_entry()->u32 {
+    let mut table:[Entry;1]=[Entry{number:7}];
+    let rows:&[Entry]=table;
+    rows[0].number=9;
+    return 0;
+}

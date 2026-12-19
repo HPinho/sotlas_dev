@@ -1,0 +1,9 @@
+module mutable_slice_parent;
+
+pub fn main_entry()->u32 {
+    let mut array:[u32;2]=[1,2];
+    let parent:&mut [u32]=array[..];
+    let child:&mut [u32]=parent[..1];
+    parent[1]=3;
+    return child[0];
+}

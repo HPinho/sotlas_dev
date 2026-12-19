@@ -1,0 +1,11 @@
+module record_slice_iteration;
+
+struct Item { pub score:u32; pub code:u64; }
+pub fn main_entry()->u32 {
+    let records:[Item;3]=[Item{score:10,code:1},Item{score:30,code:2},Item{score:60,code:3}];
+    let tail:&[Item]=records[1..];
+    let mut value:u32=0;
+    for offset, item in tail by -1 { value=value*100+item.score+offset; }
+    if value!=6130 { return 1; }
+    return 0;
+}

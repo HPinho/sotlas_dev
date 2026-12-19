@@ -1,0 +1,9 @@
+module record_slice_mismatch;
+
+struct Left { pub id:u32; }
+struct Right { pub id:u32; }
+fn score(table:&[Left])->u32 { return table[0].id; }
+pub fn main_entry()->u32 {
+    let table:[Right;1]=[Right{id:7}];
+    return score(table[..]);
+}

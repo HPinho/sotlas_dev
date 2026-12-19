@@ -1,0 +1,7 @@
+module mutable_slice_immutable;
+
+pub fn main_entry()->u32 {
+    let data:[u32;2]=[1,2];
+    let loan:&mut [u32]=data[..];
+    return loan[0];
+}
