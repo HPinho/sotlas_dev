@@ -105,7 +105,7 @@ class SotlasNativeTargetIRContractTests(unittest.TestCase):
                   "main.sotlas").read_text(encoding="utf-8")
         bounds = {
             "TARGET_VALUE_CAPACITY": ("TargetValue", "g_target_values", 196608),
-            "TARGET_INSTR_CAPACITY": ("TargetInstruction", "g_target_instructions", 262144),
+            "TARGET_INSTR_CAPACITY": ("TargetInstruction", "g_target_instructions", 393216),
             "TARGET_OPERAND_CAPACITY": ("TargetOperand", "g_target_operands", 524288),
             "TARGET_BLOCK_CAPACITY": ("TargetBlock", "g_target_blocks", 65536),
         }
@@ -159,7 +159,7 @@ class SotlasNativeTargetIRContractTests(unittest.TestCase):
         )
         arenas = (
             ("VALUE", "TargetValue", "driver_values", 196608),
-            ("INSTR", "TargetInstruction", "driver_instructions", 262144),
+            ("INSTR", "TargetInstruction", "driver_instructions", 393216),
             ("OPERAND", "TargetOperand", "driver_operands", 524288),
             ("BLOCK", "TargetBlock", "driver_blocks", 65536),
             ("FUNCTION", "TargetFunction", "driver_functions", 8192),
@@ -211,7 +211,7 @@ class SotlasNativeTargetIRContractTests(unittest.TestCase):
         )
         arenas = (
             ("VALUE", "TargetValue", "driver_values", 196608),
-            ("INSTR", "TargetInstruction", "driver_instructions", 262144),
+            ("INSTR", "TargetInstruction", "driver_instructions", 393216),
             ("OPERAND", "TargetOperand", "driver_operands", 524288),
             ("BLOCK", "TargetBlock", "driver_blocks", 65536),
             ("FUNCTION", "TargetFunction", "driver_functions", 8192),

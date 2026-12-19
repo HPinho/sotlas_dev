@@ -1,0 +1,14 @@
+module scalar_slice_owner_scope;
+
+fn view(data:&[u32])->&[u32] { return data[1..]; }
+fn consume(values:sole [u32;3])->u32 { return values[1]; }
+pub fn main_entry()->u32 {
+    let data:sole [u32;3]=[5,9,11];
+    {
+        let loan:&[u32]=view(data);
+        let alias:&[u32]=loan[..1];
+        if alias[0]!=9 { return 1; }
+    }
+    if consume(data)!=9 { return 2; }
+    return 0;
+}

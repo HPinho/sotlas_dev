@@ -189,4 +189,7 @@ strided traversal, pattern guards, empty views, deferred work, early exits and
 invalid inputs. Unicode scalar queries check each of the 65,536 two-byte
 inputs, the UTF-8 width boundaries, malformed sequences, embedded NUL, byte
 offsets and the order of operand evaluation across error propagation.
-The suite has 350 contracts.
+Scalar slice contracts cover element stride and type mismatches, indexed
+iteration, caller-owned return descriptors, conditional provenance, return
+escapes and transfer conflicts with live or temporary slice loans.
+The suite has 363 contracts.

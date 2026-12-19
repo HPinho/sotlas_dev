@@ -31,7 +31,7 @@ static mut driver_tokens: [Token; 524288] = 0;
 static mut driver_nodes: [AstNode; 262144] = 0;
 static mut driver_values: [TargetValue; 196608] = 0;
 static mut driver_parameters: [TargetParameter; 16384] = 0;
-static mut driver_instructions: [TargetInstruction; 262144] = 0;
+static mut driver_instructions: [TargetInstruction; 393216] = 0;
 static mut driver_operands: [TargetOperand; 524288] = 0;
 static mut driver_phi_inputs: [TargetPhiInput; 16384] = 0;
 static mut driver_blocks: [TargetBlock; 65536] = 0;
@@ -516,7 +516,7 @@ return driver_position_error(6,sema.error_line,sema.error_col,"semantic error",1
     let mut lowering: ScalarLowering = ScalarLowering::new(node_buffer, parser.node_count,
         source, source_length, unsafe { driver_values as *mut TargetValue }, 196608,
         unsafe { driver_parameters as *mut TargetParameter }, 16384,
-        unsafe { driver_instructions as *mut TargetInstruction }, 262144,
+        unsafe { driver_instructions as *mut TargetInstruction }, 393216,
         unsafe { driver_operands as *mut TargetOperand }, 524288,
         unsafe { driver_phi_inputs as *mut TargetPhiInput }, 16384,
         unsafe { driver_blocks as *mut TargetBlock }, 65536,

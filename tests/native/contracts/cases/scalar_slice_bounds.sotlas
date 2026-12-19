@@ -1,0 +1,6 @@
+module scalar_slice_bounds;
+
+pub fn main_entry()->u32 {
+    let data:[u64;3]=[1,2,3];
+    return data[..1][1] as u32;
+}

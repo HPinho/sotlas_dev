@@ -1,0 +1,18 @@
+module scalar_slice_scalars;
+
+fn word_at(data:&[u64],index:usize)->u64 { return data[index]; }
+fn flag_at(data:&[bool])->bool { return data[1]; }
+pub fn main_entry()->u32 {
+    let data:[u64;4]=[1,4294967297,18446744073709551615,7];
+    let short:&[u64]=data[1..][..2];
+    if short.length!=2 || word_at(short,0)!=4294967297 || short[1]!=18446744073709551615 { return 1; }
+    let signs:[i16;3]=[-4,-32768,32512];
+    let view:&[i16]=signs[1..];
+    if view[0]!=-32768 || view[1]!=32512 { return 2; }
+    let flags:[bool;2]=[false,true];
+    if !flag_at(flags) { return 3; }
+    let floats:[f64;2]=[1.5,-2.75];
+    let decimals:&[f64]=floats;
+    if decimals[0]!=1.5 || decimals[1]!=-2.75 { return 4; }
+    return 0;
+}

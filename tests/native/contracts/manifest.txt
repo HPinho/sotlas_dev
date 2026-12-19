@@ -349,3 +349,16 @@ reject utf8_query_width cases/utf8_query_width.sotlas
 reject utf8_query_raw cases/utf8_query_raw.sotlas
 reject utf8_query_index_type cases/utf8_query_index_type.sotlas
 syntax utf8_query_arity cases/utf8_query_arity.sotlas
+pass scalar_slice_scalars cases/scalar_slice_scalars.sotlas
+pass scalar_slice_iteration cases/scalar_slice_iteration.sotlas
+reject scalar_slice_wrong_type cases/scalar_slice_wrong_type.sotlas
+reject scalar_slice_mixed cases/scalar_slice_mixed.sotlas
+reject scalar_slice_utf8_element cases/scalar_slice_utf8_element.sotlas
+trap scalar_slice_bounds cases/scalar_slice_bounds.sotlas
+pass scalar_slice_returned cases/scalar_slice_returned.sotlas
+reject scalar_slice_return_escape cases/scalar_slice_return_escape.sotlas
+reject scalar_slice_record cases/scalar_slice_record.sotlas
+pass scalar_slice_owner_scope cases/scalar_slice_owner_scope.sotlas
+reject scalar_slice_owner_move cases/scalar_slice_owner_move.sotlas
+reject scalar_slice_owner_overlap cases/scalar_slice_owner_overlap.sotlas
+reject scalar_slice_owner_index cases/scalar_slice_owner_index.sotlas

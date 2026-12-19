@@ -3342,6 +3342,23 @@ impl ScalarLowering {
             || sem.byte_loop_binding(self.nodes,self.node_count,index,self.source,self.source_len);
     }
 
+    pub fn slice_element_tag(self: &Self, index: usize) -> TargetTypeTag {
+        let sem: Sema = Sema::new();
+        let element:u32=sem.slice_source_element(self.nodes,self.node_count,index,self.source,self.source_len,0);
+        if element==1 { return TargetTypeTag::U8; }
+        if element==2 { return TargetTypeTag::I8; }
+        if element==3 { return TargetTypeTag::U16; }
+        if element==4 { return TargetTypeTag::I16; }
+        if element==5 { return TargetTypeTag::U32; }
+        if element==6 { return TargetTypeTag::I32; }
+        if element==7 || element==9 { return TargetTypeTag::U64; }
+        if element==8 { return TargetTypeTag::I64; }
+        if element==10 { return TargetTypeTag::Bool; }
+        if element==11 { return TargetTypeTag::F32; }
+        if element==12 { return TargetTypeTag::F64; }
+        return TargetTypeTag::Invalid;
+    }
+
     pub fn byte_view_parameter_at(self: &Self, function: usize, ordinal: u32) -> bool {
         if function == 0 || function >= self.node_count { return false; }
         let mut current: usize=unsafe{(*(self.nodes+function)).first_child};
@@ -3390,6 +3407,9 @@ impl ScalarLowering {
         if node.kind == AstKind::ExprConditional {
             return self.cfg_conditional_value(argument,TargetTypeTag::Pointer,first_parameter,parameter_count,true);
         }
+        if node.kind == AstKind::ExprCall {
+            return self.lower_expression(argument,TargetTypeTag::Pointer,first_parameter,parameter_count);
+        }
         return self.byte_view_base(argument,first_parameter,parameter_count);
     }
 
@@ -3399,7 +3419,7 @@ impl ScalarLowering {
         if base == 0 || base >= self.node_count { return false; }
         let kind: AstKind = unsafe{(*(self.nodes+base)).kind};
         if kind == AstKind::ExprByteSlice || self.byte_view_use(base) { return true; }
-        if kind != AstKind::ExprConditional { return false; }
+        if kind != AstKind::ExprConditional && kind != AstKind::ExprCall { return false; }
         let sem: Sema = Sema::new();
         return sem.byte_view_source(self.nodes,self.node_count,base,self.source,self.source_len,0);
     }
@@ -3422,9 +3442,11 @@ impl ScalarLowering {
         }
         let length:usize=sem.byte_view_array(self.nodes,self.node_count,argument,self.source,self.source_len);
         if length == 0 { return 0; }
+        let element:TargetTypeTag=self.slice_element_tag(argument);
+        if element==TargetTypeTag::Invalid { return 0; }
         let slot:usize=self.cfg_find_local(node.str_offset,node.str_len);
         if slot>=self.local_count || self.local_array_counts[slot] as usize!=length
-            || self.local_array_types[slot] as TargetTypeTag!=TargetTypeTag::U8
+            || self.local_array_types[slot] as TargetTypeTag!=element
             || self.local_struct_ids[slot]!=0 { return 0; }
         let bytes:u32=self.local_value_ids[slot];
         let count:u32=self.byte_view_count(length,argument);
@@ -3440,14 +3462,24 @@ impl ScalarLowering {
 
     pub fn make_byte_view(mut self:&mut Self,bytes:u32,count:u32,argument:usize)->u32 {
         if bytes==0 || count==0 { return 0; }
+        let descriptor:u32=self.allocate_slice_descriptor(argument);
+        if descriptor==0 || !self.write_slice_descriptor(descriptor,bytes,count,argument) { return 0; }
+        return descriptor;
+    }
+
+    pub fn allocate_slice_descriptor(mut self:&mut Self,index:usize)->u32 {
         let descriptor:u32=self.append_value(TargetTypeTag::Pointer,0,0);
         if descriptor == 0 || !self.append_instruction(
-            TargetOpcode::AllocStack,descriptor,TargetTypeTag::Pointer,0,0,argument) { return 0; }
+            TargetOpcode::AllocStack,descriptor,TargetTypeTag::Pointer,0,0,index) { return 0; }
         unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=16;}
-        if !self.cfg_store(descriptor,bytes,TargetTypeTag::Pointer,argument)
-            || !self.cfg_store(descriptor,count,TargetTypeTag::U64,argument) { return 0; }
-        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
         return descriptor;
+    }
+
+    pub fn write_slice_descriptor(mut self:&mut Self,destination:u32,data:u32,length:u32,index:usize)->bool {
+        if !self.cfg_store(destination,data,TargetTypeTag::Pointer,index)
+            || !self.cfg_store(destination,length,TargetTypeTag::U64,index) { return false; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
+        return true;
     }
 
     pub fn byte_slice_bound(mut self:&mut Self,low:u32,high:u32,index:usize)->bool {
@@ -3469,6 +3501,8 @@ impl ScalarLowering {
         first_parameter:usize,parameter_count:usize)->u32 {
         let base:usize=node.first_child;
         if base==0 || base>=self.node_count { return 0; }
+        let stride:u32=self.scalar_memory_size(self.slice_element_tag(base));
+        if stride==0 { return 0; }
         let descriptor:u32=self.byte_view_argument(base,first_parameter,parameter_count);
         if descriptor==0 { return 0; }
         let length:u32=self.cfg_payload_load(descriptor,TargetTypeTag::U64,index);
@@ -3496,7 +3530,7 @@ impl ScalarLowering {
         let offset:u32=self.operand_count as u32;
         if bytes==0 || address==0 || !self.append_operand(bytes) || !self.append_operand(start)
             || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,offset,2,index) { return 0; }
-        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=1;}
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=stride as u64;}
         return self.make_byte_view(address,count,index);
     }
 
@@ -3809,7 +3843,9 @@ impl ScalarLowering {
             if !sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"length",6) { return 0; }
             return length;
         }
-        if typ != TargetTypeTag::Invalid && typ != TargetTypeTag::U8 { return 0; }
+        let element:TargetTypeTag=self.slice_element_tag(node.first_child);
+        let stride:u32=self.scalar_memory_size(element);
+        if stride==0 || (typ != TargetTypeTag::Invalid && typ != element) { return 0; }
         let mut position:u32=0;
         if node.int_value == 1 {
             let cursor: u32 = self.lower_expression(base.next_sibling,TargetTypeTag::U32,first_parameter,parameter_count);
@@ -3831,8 +3867,8 @@ impl ScalarLowering {
         let first:u32=self.operand_count as u32;
         if bytes == 0 || address == 0 || !self.append_operand(bytes) || !self.append_operand(position)
             || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,first,2,index) { return 0; }
-        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=1;}
-        return self.cfg_payload_load(address,TargetTypeTag::U8,index);
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=stride as u64;}
+        return self.cfg_payload_load(address,element,index);
     }
 
     pub fn byte_loop_cast(mut self: &mut Self, value: u32, typ: TargetTypeTag, index: usize) -> u32 {
@@ -4828,7 +4864,10 @@ impl ScalarLowering {
                 && argument_count != self.function_parameter_count_from_ast(callee_decl) {
                 return TARGET_VALUE_NONE;
             }
-            if byte_view_call {
+            let slice_sema:Sema=Sema::new();
+            let slice_return:bool=slice_sema.slice_function_result(self.nodes,self.node_count,
+                callee_decl,self.source,self.source_len)!=0;
+            if byte_view_call || slice_return {
                 callee_symbol=self.byte_view_symbol(callee_symbol);
                 if callee_symbol.length==0 { return 0; }
             }
@@ -4856,6 +4895,14 @@ impl ScalarLowering {
                 argument_values[argument_count as usize] = aggregate_destination;
                 argument_count = argument_count + 1;
             }
+            if slice_return {
+                if aggregate_return!=0 || argument_count>=24 || (type_tag!=TargetTypeTag::Pointer
+                    && type_tag!=TargetTypeTag::Invalid) { return 0; }
+                aggregate_destination=self.allocate_slice_descriptor(expression_index);
+                if aggregate_destination==0 { return 0; }
+                argument_values[argument_count as usize]=aggregate_destination;
+                argument_count+=1;
+            }
 
             // Lowering an argument can itself append operands (for example n - 1).
             // Publish call operands only after every argument value is finalized so
@@ -4873,7 +4920,7 @@ impl ScalarLowering {
                 callee_decl, argument_count
             );
             if call_capabilities == 18446744073709551615 { return 0; }
-            if aggregate_return != 0 {
+            if aggregate_return != 0 || slice_return {
                 if !self.append_instruction(TargetOpcode::Call, 0, TargetTypeTag::Void,
                     first_operand, argument_count, expression_index) { return 0; }
                 unsafe {
@@ -5723,7 +5770,7 @@ impl ScalarLowering {
         }
         if self.byte_view_projection(expression) {
             if expression.kind == AstKind::ExprFieldAccess { return TargetTypeTag::U64; }
-            return TargetTypeTag::U8;
+            return self.slice_element_tag(expression.first_child);
         }
         if expression.kind==AstKind::ExprByteQuery {
             if expression.int_value<=4 || expression.int_value==9 { return TargetTypeTag::Bool; }
@@ -10842,6 +10889,13 @@ impl ScalarLowering {
                     if !self.copy_return_struct(stmt.first_child, first_parameter, parameter_count, index) {
                         return self.reject(index);
                     }
+                } else if self.return_destination!=0 {
+                    let descriptor:u32=self.byte_view_argument(stmt.first_child,first_parameter,parameter_count);
+                    if descriptor==0 { return self.reject(index); }
+                    let data:u32=self.cfg_payload_load(descriptor,TargetTypeTag::Pointer,index);
+                    let length:u32=self.query_length(descriptor,index);
+                    if data==0 || length==0
+                        || !self.write_slice_descriptor(self.return_destination,data,length,index) { return self.reject(index); }
                 } else if return_type != TargetTypeTag::Void {
                     if self.conditional_record_result(stmt.first_child, 0) { return self.reject(index); }
                     result = self.lower_expression(stmt.first_child, return_type, first_parameter, parameter_count);
@@ -11156,7 +11210,10 @@ impl ScalarLowering {
             return_type = TargetTypeTag::Void;
         }
         if function_is_external && target_type_is_float(return_type) { return self.reject(function_index); }
-        if self.return_struct_id != 0 {
+        let slice_sema:Sema=Sema::new();
+        let slice_return:bool=slice_sema.slice_function_result(self.nodes,self.node_count,
+            function_index,self.source,self.source_len)!=0;
+        if self.return_struct_id != 0 || slice_return {
             if function_is_external || self.parameter_count >= self.parameter_capacity
                 || self.parameter_count - first_parameter >= 24 { return self.reject(function_index); }
             self.return_destination = self.append_value(TargetTypeTag::Pointer, 0, 0);
@@ -11192,11 +11249,11 @@ impl ScalarLowering {
             return self.reject(function_index);
         }
         let mut backend_name:TargetSourceSlice=fn_name;
-        if self.has_byte_views {
+        if self.has_byte_views || slice_return {
             backend_name=self.byte_view_symbol(fn_name);
             if backend_name.length==0 { return self.reject(function_index); }
         }
-        if self.return_struct_id != 0 || array_parameters || self.cfg_required(function_index) {
+        if self.return_struct_id != 0 || slice_return || array_parameters || self.cfg_required(function_index) {
             self.structured_cfg = true;
             let cfg_first_block: usize = self.block_count;
             let entry: u32 = self.cfg_reserve_block();
@@ -11208,7 +11265,7 @@ impl ScalarLowering {
                 return false;
             }
             if self.cfg_current != 0 {
-                if self.return_struct_id != 0 || return_type != TargetTypeTag::Void || !self.append_instruction(
+                if self.return_struct_id != 0 || slice_return || return_type != TargetTypeTag::Void || !self.append_instruction(
                     TargetOpcode::Return, 0, TargetTypeTag::Void, 0, 0, body_index
                 ) || !self.cfg_finish() { return self.reject(function_index); }
             }

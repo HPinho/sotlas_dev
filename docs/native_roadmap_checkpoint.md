@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1507](https://github.com/HPinho/sotlas_dev/actions/runs/50386194896)
-passed for `97d7c10e191d74be09272efd5ba7bbccac0266bc`.
+[CI #1510](https://github.com/HPinho/sotlas_dev/actions/runs/50490846357)
+passed for `e2f0067043cace3a42f53570b8a77606332761d5`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -77,6 +77,9 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Byte comparisons | `bytes_len!` returns a byte count. `bytes_equal!`, `bytes_starts_with!`, `bytes_ends_with!` and `bytes_contains!` return booleans. Operands may be string literals, fixed byte arrays, borrowed byte parameters or checked subslices. Embedded zero bytes count as data. |
 | Byte searches | `bytes_find!` and `bytes_rfind!` return the first and last byte offsets relative to the supplied view, or the maximum `usize` on a miss. `bytes_count!` counts non-overlapping matches from the left. An empty pattern matches at both ends and counts as zero occurrences. The compiler emits the loops directly and evaluates each operand once, left to right. |
 | Unicode scalar queries | `utf8_valid!` validates a byte view. `utf8_count!` counts Unicode scalars. `utf8_scalar_at!` returns a scalar value and `utf8_offset_at!` returns its byte offset relative to the view. Both take a zero-based scalar index of type `usize`. Numeric queries return the maximum `usize` on malformed UTF-8 or a missing index. A successful query validates the whole view and includes embedded NUL as a scalar. |
+| Read-only scalar slices | Internal signatures and lexical bindings accept `&[T]` for supported integer, boolean and floating-point elements. Lengths and bounds count elements. The compiler checks element identity before calls, conditional selection and binding and applies the element stride for indexing and subslicing. Byte and UTF-8 queries require `u8` elements. |
+| Slice return lifetimes | Internal functions can return borrowed scalar slices derived from slice parameters or string literals. Caller-owned descriptors preserve the backing address and length. Return provenance follows local aliases, subslices, both arms of a conditional and slice-returning calls. The compiler rejects returns that can point into local storage or a by-value array parameter. |
+| Exclusive arrays with shared slice loans | Read-only slices can borrow scalar `sole` arrays. Lexical loans prevent transfer of the owner until the borrowed binding leaves scope. The compiler checks overlapping call arguments and keeps the owner live through index or subslice evaluation. |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |
@@ -156,6 +159,12 @@ Seven of the eight capabilities tracked here have executable contracts.
 6. [x] Iteration over byte views with indices, strides and patterns.
 7. [x] Unicode scalar queries over native byte-backed text.
 8. [ ] General slice types, ownership and lifetimes across storage and returns.
+   - [x] Read-only scalar slices with checked layout, indexing and subslicing.
+   - [x] Lexical read-only loans of exclusive scalar arrays.
+   - [x] Internal slice returns with provenance through aliases and calls.
+   - [ ] Mutable slices, exclusive reborrowing and general alias analysis.
+   - [ ] Slice elements with aggregate or resource layout, stored slice fields
+     and lifetimes across separately compiled modules.
 
 ### Remaining priorities
 

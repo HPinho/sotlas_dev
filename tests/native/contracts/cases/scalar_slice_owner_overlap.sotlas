@@ -1,0 +1,7 @@
+module scalar_slice_owner_overlap;
+
+fn both(view:&[u32],value:sole [u32;2])->u32 { return view[0]+value[0]; }
+pub fn main_entry()->u32 {
+    let data:sole [u32;2]=[5,9];
+    return both(data[..],data);
+}

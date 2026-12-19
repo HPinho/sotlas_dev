@@ -1,0 +1,11 @@
+module scalar_slice_owner_move;
+
+fn view(data:&[u32])->&[u32] { return data[..]; }
+fn consume(values:sole [u32;2])->u32 { return values[0]; }
+pub fn main_entry()->u32 {
+    let data:sole [u32;2]=[5,9];
+    let loan:&[u32]=view(data);
+    let alias:&[u32]=loan;
+    let value:u32=consume(data);
+    return value+alias[0];
+}

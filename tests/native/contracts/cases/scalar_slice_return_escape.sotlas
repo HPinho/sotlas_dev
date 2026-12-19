@@ -1,0 +1,9 @@
+module scalar_slice_return_escape;
+
+fn pass(data:&[u32])->&[u32] { return data; }
+fn escape(input:&[u32],yes:bool)->&[u32] {
+    let data:[u32;2]=[4,9];
+    let alias:&[u32]=pass(data[..]);
+    return if yes { input } else { alias };
+}
+pub fn main_entry()->u32 { return 0; }

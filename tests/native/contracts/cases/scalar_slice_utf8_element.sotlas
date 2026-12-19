@@ -1,0 +1,7 @@
+module scalar_slice_utf8_element;
+
+pub fn main_entry()->u32 {
+    let data:[u16;2]=[65,66];
+    if utf8_valid!(data[..]) { return 0; }
+    return 1;
+}

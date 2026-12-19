@@ -1,0 +1,7 @@
+module scalar_slice_owner_index;
+
+fn consume(values:sole [u32;2])->usize { return values[0] as usize; }
+pub fn main_entry()->u32 {
+    let data:sole [u32;2]=[0,9];
+    return data[..][consume(data)];
+}

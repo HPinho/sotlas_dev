@@ -1,0 +1,8 @@
+module scalar_slice_mixed;
+
+pub fn main_entry()->u32 {
+    let words:[u32;2]=[1,2];
+    let shorts:[u16;2]=[1,2];
+    let view:&[u32]=if true { words } else { shorts };
+    return view[0];
+}

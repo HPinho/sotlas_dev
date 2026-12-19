@@ -1,0 +1,7 @@
+module scalar_slice_wrong_type;
+
+fn sum(data:&[u16])->u16 { return data[0]; }
+pub fn main_entry()->u32 {
+    let data:[i16;2]=[1,2];
+    return sum(data[..]) as u32;
+}

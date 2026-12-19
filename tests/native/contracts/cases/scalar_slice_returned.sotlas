@@ -1,0 +1,22 @@
+module scalar_slice_returned;
+
+static mut trace:u32=0;
+fn tail(data:&[u32],from:usize)->&[u32] {
+    let trimmed:&[u32]=data[from..];
+    defer { unsafe { trace+=1; } }
+    return trimmed;
+}
+fn select(left:&[u32],right:&[u32],choose:bool)->&[u32] {
+    return if choose { tail(left,1) } else { tail(right,0) };
+}
+fn literal()->&[u8] { return "abc"[1..]; }
+pub fn main_entry()->u32 {
+    let a:[u32;3]=[3,7,11];
+    let mut b:[u32;2]=[5,9];
+    let first:&[u32]=select(a,b,true);
+    let second:&[u32]=select(a,b,false);
+    b[1]=13;
+    if first[0]!=7 || second[1]!=13 || unsafe{trace}!=2 { return 1; }
+    if literal().length!=2 || literal()[0]!=98 { return 2; }
+    return 0;
+}
