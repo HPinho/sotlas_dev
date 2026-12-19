@@ -3584,29 +3584,40 @@ impl ScalarLowering {
         self.cfg_begin(lead_block);
         let first_byte: u32 = self.query_byte(bytes,start,index);
         let lead: u32 = self.byte_loop_cast(first_byte,word,index);
-        let limits: [u64;4] = [128,224,240,245];
-        let masks: [u64;4] = [127,31,15,7];
-        let minima: [u64;4] = [0,128,2048,65536];
         let mut kind: usize = 0;
         while kind < 4 {
+            let mut lead_limit: u64 = 128;
+            let mut lead_mask: u64 = 127;
+            let mut scalar_minimum: u64 = 0;
             if kind == 1 {
+                lead_limit = 224;
+                lead_mask = 31;
+                scalar_minimum = 128;
                 // Continuations and the overlong lead bytes C0 and C1 cannot
                 // start a scalar.
                 let legal_lead: u32 = self.cfg_reserve_block();
                 let minimum_lead: u32 = self.word_literal(word,194,index);
                 if !self.query_branch(minimum_lead,lead,89,legal_lead,invalid,index) { return 0; }
                 self.cfg_begin(legal_lead);
+            } else if kind == 2 {
+                lead_limit = 240;
+                lead_mask = 15;
+                scalar_minimum = 2048;
+            } else if kind == 3 {
+                lead_limit = 245;
+                lead_mask = 7;
+                scalar_minimum = 65536;
             }
             let configure: u32 = self.cfg_reserve_block();
             let mut next: u32 = invalid;
             if kind < 3 { next = self.cfg_reserve_block(); }
-            let limit: u32 = self.word_literal(word,limits[kind],index);
+            let limit: u32 = self.word_literal(word,lead_limit,index);
             if !self.query_branch(lead,limit,88,configure,next,index) { return 0; }
             self.cfg_begin(configure);
-            let mask: u32 = self.word_literal(word,masks[kind],index);
+            let mask: u32 = self.word_literal(word,lead_mask,index);
             let partial: u32 = self.lower_arithmetic_values(92,word,lead,mask,index);
             let width: u32 = self.word_literal(word,kind as u64+1,index);
-            let minimum: u32 = self.word_literal(word,minima[kind],index);
+            let minimum: u32 = self.word_literal(word,scalar_minimum,index);
             if !self.cfg_store(scalar_slot,partial,word,index) || !self.cfg_store(width_slot,width,word,index)
                 || !self.cfg_store(minimum_slot,minimum,word,index) || !self.cfg_jump(configured,index) { return 0; }
             if kind < 3 { self.cfg_begin(next); }
