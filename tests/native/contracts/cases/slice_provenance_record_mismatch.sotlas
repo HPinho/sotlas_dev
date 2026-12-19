@@ -1,0 +1,11 @@
+module slice_provenance_record_mismatch;
+
+struct Row { pub code:u32; }
+struct Other { pub code:u32; }
+
+pub fn main_entry()->u32 {
+    let mut rows:[Row;1]=[Row{code:4}];
+    let view:&mut [Row]=rows;
+    view[0]=Other{code:9};
+    return 0;
+}

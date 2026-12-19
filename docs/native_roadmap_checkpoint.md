@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1511](https://github.com/HPinho/sotlas_dev/actions/runs/50504874437)
-passed for `071238307895a4290000c898e6906af6bfc90008`.
+[CI #1512](https://github.com/HPinho/sotlas_dev/actions/runs/50531503822)
+passed for `b78ccd4a47de2e1f66b14bc927d176602d88b859`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -80,8 +80,9 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Read-only scalar slices | Internal signatures and lexical bindings accept `&[T]` for supported integer, boolean and floating-point elements. Lengths and bounds count elements. The compiler checks element identity before calls, conditional selection and binding and applies the element stride for indexing and subslicing. Byte and UTF-8 queries require `u8` elements. |
 | Slice return lifetimes | Internal functions can return borrowed scalar slices derived from slice parameters or string literals. Caller-owned descriptors preserve the backing address and length. Return provenance follows local aliases, subslices, both arms of a conditional and slice-returning calls. The compiler rejects returns that can point into local storage or a by-value array parameter. |
 | Exclusive arrays with shared slice loans | Read-only slices can borrow scalar `sole` arrays. Lexical loans prevent transfer of the owner until the borrowed binding leaves scope. The compiler checks overlapping call arguments and keeps the owner live through index or subslice evaluation. |
-| Mutable scalar slices | Internal parameters and immutable bindings of type `&mut [T]` can write checked elements and form lexical reborrows. Reborrowing suspends access to the source binding until the child leaves scope. When either call argument is mutable, the compiler rejects two borrows of the same backing binding, including disjoint subslices. The compiler rejects mutable returns and read-only returns derived from mutable inputs. |
-| Read-only POD record slices | Borrow arrays of pointer-free records, index them using the record layout, copy elements by value and return a view with proven backing storage. The compiler checks nominal element identity, including records with identical field layouts. |
+| Mutable scalar slices | Internal parameters and immutable bindings of type `&mut [T]` can write checked elements and form lexical reborrows. Reborrowing suspends access to the source binding until the child leaves scope. At calls, the compiler proves disjoint intervals with literal endpoints or a shared immutable pivot between direct subslices. Other potentially overlapping loans are rejected. |
+| Mutable slice result origins | An internal function with exactly one mutable slice parameter of the result element type can return that parameter or a verified reborrow. The caller retains that origin through result bindings and forwarded calls. Returns rooted in local arrays and read-only results derived from mutable inputs are rejected. |
+| POD record slices | Borrow arrays of pointer-free records, index them using the record layout, copy elements by value and return a view with proven backing storage. Mutable views can replace whole records. The compiler checks nominal element identity, including records with identical field layouts. |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |
@@ -166,10 +167,12 @@ Seven of the eight capabilities tracked here have executable contracts.
    - [x] Internal slice returns with provenance through aliases and calls.
    - [ ] Mutable slices, exclusive reborrowing and general alias analysis.
      - [x] Checked scalar writes, lexical reborrows and call-argument conflicts.
-     - [ ] Flow-sensitive alias and range proofs, including mutable returns.
+     - [x] Call splitting with constant ranges or a shared immutable pivot.
+     - [x] Mutable returns tied to one declared mutable input.
+     - [ ] General flow-sensitive alias, range and multi-source return proofs.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
-     - [x] Read-only slices of pointer-free records.
+     - [x] Read-only and whole-element mutable slices of pointer-free records.
      - [ ] Resource-bearing elements, slice fields and separate-module contracts.
 
 ### Remaining priorities

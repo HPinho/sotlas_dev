@@ -195,4 +195,6 @@ escapes and transfer conflicts with live or temporary slice loans.
 Mutable slice contracts cover bounded writes, nested exclusive reborrows,
 alias conflicts in blocks and calls, and return escapes. Record slice
 contracts cover layout, iteration, by-value reads, nominal type checking and
-rejection of pointer-bearing records. The suite has 381 contracts.
+rejection of pointer-bearing records. Slice provenance contracts also cover
+disjoint call ranges, immutable split points, mutable return origins and
+nominal record replacement. The suite has 389 contracts.

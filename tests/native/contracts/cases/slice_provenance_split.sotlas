@@ -1,0 +1,17 @@
+module slice_provenance_split;
+
+fn edit(a:&mut [u32],b:&[u32],c:&mut [u32])->void {
+    a[0]=b[0]+10;
+    c[0]=a[0]+20;
+}
+fn split_at()->usize { return 3; }
+fn copy_first(left:&mut [u32],right:&[u32])->void { left[0]=right[0]; }
+pub fn main_entry()->u32 {
+    let mut values:[u32;6]=[1,2,3,4,5,6];
+    edit(values[..2],values[2..4],values[3..][1..]);
+    if values[0]!=13 || values[4]!=33 || values[2]!=3 { return 1; }
+    let pivot:usize=split_at();
+    copy_first(values[..pivot],values[pivot..]);
+    if values[0]!=4 { return 2; }
+    return 0;
+}

@@ -1,0 +1,4 @@
+module slice_provenance_returned_two;
+
+fn choose(left:&mut [u32],right:&mut [u32])->&mut [u32] { return left; }
+pub fn main_entry()->u32 { return 0; }

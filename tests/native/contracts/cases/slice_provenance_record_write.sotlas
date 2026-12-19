@@ -1,0 +1,18 @@
+module slice_provenance_record_write;
+
+struct Row { pub code:u32; pub serial:u64; }
+
+fn replace(rows:&mut [Row])->&mut [Row] {
+    rows[0]=Row{code:9,serial:4294967297};
+    return rows[1..];
+}
+
+pub fn main_entry()->u32 {
+    let mut rows:[Row;3]=[Row{code:1,serial:2},Row{code:3,serial:4},Row{code:5,serial:6}];
+    {
+        let tail:&mut [Row]=replace(rows);
+        tail[1]=tail[0];
+    }
+    if rows[0].code!=9 || rows[0].serial!=4294967297 || rows[2].code!=3 || rows[2].serial!=4 { return 1; }
+    return 0;
+}

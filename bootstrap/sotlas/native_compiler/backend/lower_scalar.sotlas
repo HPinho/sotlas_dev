@@ -9184,6 +9184,13 @@ impl ScalarLowering {
                     let element:TargetTypeTag=self.slice_element_tag(left.first_child);
                     let address:u32=self.slice_index_address(left_index,left,first_parameter,parameter_count);
                     if address==0 { return self.reject(index); }
+                    if element==TargetTypeTag::Pointer {
+                        let record:u32=self.slice_element_record(left.first_child);
+                        if stmt.int_value!=0 || !self.array_record_copyable(record,0)
+                            || self.cfg_struct_id(left.next_sibling,0)!=record { return self.reject(index); }
+                        let value:u32=self.cfg_struct_address(left.next_sibling,first_parameter,parameter_count,0);
+                        return value!=0 && self.cfg_copy_fields(address,value,record,0,0,index,0);
+                    }
                     let value:u32=self.lower_assignment_value(index,address,element,left.next_sibling,first_parameter,parameter_count);
                     return value!=0 && self.cfg_store(address,value,element,index);
                 }
