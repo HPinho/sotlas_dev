@@ -1,0 +1,17 @@
+module slice_field_rebind_window;
+struct Frame { pub body:&mut [u32]; }
+fn tail(value:&mut [u32],pick:bool)->&mut [u32] {
+    let mut frame:Frame=Frame{body:value};
+    if pick { frame.body=frame.body[1..]; } else { frame.body=frame.body[..1]; }
+    frame.body[0]+=20;
+    return frame.body;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,2,9];
+    { let selected:&mut [u32]=tail(data,true);
+      if selected.length!=2 || selected[0]!=22 { return 1; } }
+    { let selected:&mut [u32]=tail(data,false);
+      if selected.length!=1 || selected[0]!=21 { return 2; } }
+    if data[0]+data[1]+data[2]!=52 { return 3; }
+    return 0;
+}

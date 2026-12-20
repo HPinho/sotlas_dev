@@ -199,5 +199,8 @@ rejection of pointer-bearing records. Slice provenance contracts also cover
 disjoint call ranges, immutable split points, mutable returns with multiple
 possible origins and nominal record replacement. Slice field contracts cover
 reads, writes, forwarding, disjoint sibling fields and lexical reborrowing.
-They also check rejection of escaping carriers, descriptor replacement and
-overlapping mutable loans. The suite has 404 contracts.
+Additional cases cover narrowing a stored view, preserving earlier read-only
+snapshots, returning records with read-only views and retaining their source
+loans in the caller. Negative cases reject owner moves with a live loan,
+local backing storage escaping with a result, replacement from an unrelated
+allocation and overlap in a conditional arm. The suite has 417 contracts.

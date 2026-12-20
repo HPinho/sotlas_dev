@@ -1,0 +1,9 @@
+module slice_field_rebind_live;
+struct Frame { pub body:&mut [u32]; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let mut frame:Frame=Frame{body:data};
+    let child:&mut [u32]=frame.body[..1];
+    frame.body=frame.body[1..];
+    return child[0];
+}

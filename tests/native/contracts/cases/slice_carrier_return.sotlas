@@ -1,0 +1,26 @@
+module slice_carrier_return;
+struct Packet { pub data:&[u32]; pub label:&[u8]; pub code:u32; }
+fn make_body(input:&[u32])->Packet {
+    let value:Packet=Packet{data:input[1..],label:"sotlas",code:7};
+    return value;
+}
+fn tail(input:&[u32])->&[u32] {
+    let result:Packet=make_body(input);
+    let letter:u8=result.label[0];
+    if result.code!=7 || (letter as u32)!=115 { return input[..0]; }
+    return result.data;
+}
+pub fn main_entry()->u32 {
+    let data:[u32;3]=[1,20,22];
+    let first:Packet=make_body(data);
+    let second:Packet=make_body(data[1..]);
+    let view:&[u32]=tail(data);
+    if first.data.length!=2 || second.data.length!=1 || first.label.length!=6 { return 1; }
+    if view[0]+view[1]!=42 || first.data[0]+second.data[0]!=42 { return 2; }
+    let mut reusable:[u32;2]=[7,22];
+    { let captured:Packet=make_body(reusable);
+      if captured.data[0]!=22 { return 3; } }
+    reusable[1]=42;
+    if reusable[1]!=42 { return 4; }
+    return 0;
+}

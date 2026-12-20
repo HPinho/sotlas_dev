@@ -1,0 +1,9 @@
+module slice_loans_disjoint_shared;
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    { let read:&[u32]=data[..2];
+      let write:&mut [u32]=data[2..];
+      write[0]=40;
+      if write[0]+read[1]!=42 { return 1; } }
+    return 0;
+}

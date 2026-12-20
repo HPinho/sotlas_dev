@@ -1,0 +1,8 @@
+module slice_carrier_return_escape;
+struct Packet { pub data:&[u32]; }
+fn bad()->Packet {
+    let local:[u32;1]=[42];
+    let value:Packet=Packet{data:local[..]};
+    return value;
+}
+pub fn main_entry()->u32 { return 0; }

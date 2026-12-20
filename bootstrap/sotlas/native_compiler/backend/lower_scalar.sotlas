@@ -2769,6 +2769,13 @@ impl ScalarLowering {
         if field_id == 0 { return false; }
         let field_slot: usize = (field_id - 1) as usize;
         let field_type: TargetTypeTag = self.field_type_tags[field_slot] as TargetTypeTag;
+        let sem:Sema=Sema::new();
+        if sem.borrowed_slice_field(self.nodes,self.node_count,self.field_type_refs[field_slot],self.source,self.source_len) {
+            if !sem.slice_field_rebinding(self.nodes,self.node_count,statement,self.source,self.source_len) { return false; }
+            let value:u32=self.byte_view_argument(value_index,first_parameter,parameter_count);
+            let address:u32=self.payload_address(base_ptr,self.field_offsets[field_slot],statement_index);
+            return self.copy_slice_descriptor(address,value,statement_index);
+        }
         if self.structured_cfg && self.field_byte_counts[field_slot] != 0 {
             if statement.int_value != 0 { return false; }
             return self.lower_array_assignment(statement_index,first_parameter,parameter_count);
@@ -3543,7 +3550,13 @@ impl ScalarLowering {
         if node.kind == AstKind::ExprConditional {
             return self.cfg_conditional_value(argument,TargetTypeTag::Pointer,first_parameter,parameter_count,true);
         }
-        if node.kind == AstKind::ExprCall || node.kind == AstKind::ExprFieldAccess {
+        if node.kind == AstKind::ExprFieldAccess {
+            let source:u32=self.lower_expression(argument,TargetTypeTag::Pointer,first_parameter,parameter_count);
+            let descriptor:u32=self.allocate_slice_descriptor(argument);
+            if !self.copy_slice_descriptor(descriptor,source,argument) { return 0; }
+            return descriptor;
+        }
+        if node.kind == AstKind::ExprCall {
             return self.lower_expression(argument,TargetTypeTag::Pointer,first_parameter,parameter_count);
         }
         return self.byte_view_base(argument,first_parameter,parameter_count);
@@ -3607,6 +3620,13 @@ impl ScalarLowering {
         let descriptor:u32=self.allocate_slice_descriptor(argument);
         if descriptor==0 || !self.write_slice_descriptor(descriptor,bytes,count,argument) { return 0; }
         return descriptor;
+    }
+
+    pub fn copy_slice_descriptor(mut self:&mut Self,destination:u32,source:u32,index:usize)->bool {
+        if destination==0 || source==0 { return false; }
+        let bytes:u32=self.cfg_payload_load(source,TargetTypeTag::Pointer,index);
+        let length:u32=self.query_length(source,index);
+        return bytes!=0 && length!=0 && self.write_slice_descriptor(destination,bytes,length,index);
     }
 
     pub fn allocate_slice_descriptor(mut self:&mut Self,index:usize)->u32 {
@@ -5038,6 +5058,8 @@ impl ScalarLowering {
                     body_scan = body_node.next_sibling;
                 }
                 if !has_body { return 0; }
+                if slice_sema.readonly_slice_carrier_result(self.nodes,self.node_count,callee_decl,
+                    self.source,self.source_len)!=0 { self.has_local_byte_views=true; }
                 if self.forwarded_return_call == expression_index {
                     aggregate_destination = self.return_destination;
                 } else {
@@ -5333,15 +5355,17 @@ impl ScalarLowering {
                         init_index = init_node.next_sibling;
                         continue;
                     }
-                    let mut val_id:u32=0;
                     let sem:Sema=Sema::new();
                     if f_type==TargetTypeTag::Pointer && sem.borrowed_slice_field(self.nodes,self.node_count,
                         self.field_type_refs[f_idx],self.source,self.source_len) {
-                        val_id=self.byte_view_argument(val_expr_index,first_parameter,parameter_count);
+                        let descriptor:u32=self.byte_view_argument(val_expr_index,first_parameter,parameter_count);
+                        let field:u32=self.payload_address(ptr_value,f_offset,init_index);
+                        if !self.copy_slice_descriptor(field,descriptor,init_index) { return 0; }
                         self.has_local_byte_views=true;
-                    } else {
-                        val_id=self.lower_expression(val_expr_index,f_type,first_parameter,parameter_count);
+                        init_index=init_node.next_sibling;
+                        continue;
                     }
+                    let val_id:u32=self.lower_expression(val_expr_index,f_type,first_parameter,parameter_count);
                     if val_id == TARGET_VALUE_NONE {
                         return TARGET_VALUE_NONE;
                     }
@@ -5418,6 +5442,11 @@ impl ScalarLowering {
             let f_idx: usize = (field_id - 1) as usize;
             let f_offset: u32 = self.field_offsets[f_idx];
             let f_type: TargetTypeTag = self.field_type_tags[f_idx] as TargetTypeTag;
+            let sem:Sema=Sema::new();
+            if f_type==TargetTypeTag::Pointer && sem.borrowed_slice_field(self.nodes,self.node_count,
+                self.field_type_refs[f_idx],self.source,self.source_len) {
+                return self.payload_address(base_ptr_val,f_offset,expression_index);
+            }
             if self.field_struct_ids[f_idx] != 0 {
                 if type_tag != TargetTypeTag::Pointer && type_tag != TargetTypeTag::Invalid { return 0; }
                 return self.cfg_struct_address(expression_index, first_parameter, parameter_count, 0);
@@ -7264,7 +7293,13 @@ impl ScalarLowering {
         while i < count {
             let field: usize = (start + i) as usize;
             let offset: u32 = self.field_offsets[field];
-            if self.field_byte_counts[field] != 0 {
+            let sem:Sema=Sema::new();
+            if self.field_type_tags[field]==TargetTypeTag::Pointer as u32
+                && sem.borrowed_slice_field(self.nodes,self.node_count,self.field_type_refs[field],self.source,self.source_len) {
+                let dest:u32=self.payload_address(destination,destination_offset+offset,node);
+                let origin:u32=self.payload_address(source_address,source_offset+offset,node);
+                if !self.copy_slice_descriptor(dest,origin,node) { return false; }
+            } else if self.field_byte_counts[field] != 0 {
                 if !self.cfg_copy_array_field(destination,source_address,field,
                     destination_offset+offset,source_offset+offset,node,depth) { return false; }
             } else if self.field_struct_ids[field] != 0 {
@@ -7844,6 +7879,12 @@ impl ScalarLowering {
                 if decl_node.kind == AstKind::MeshDecl && f_type == TargetTypeTag::Usize { f_sz = 8; }
                 let mut f_alignment: u32 = f_sz;
                 let field_type_node: AstNode = unsafe { *(self.nodes + f_node.first_child) };
+                let sem:Sema=Sema::new();
+                if f_type==TargetTypeTag::Pointer && sem.borrowed_slice_field(self.nodes,self.node_count,
+                    f_node.first_child,self.source,self.source_len) {
+                    f_sz=16;
+                    f_alignment=8;
+                }
                 if field_type_node.str_len != 0 && unsafe { *(self.source + field_type_node.str_offset) } == 91 {
                     let mut element: TargetTypeTag = self.parse_array_element_type(
                         field_type_node.str_offset, field_type_node.str_len);

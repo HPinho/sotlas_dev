@@ -1,0 +1,11 @@
+module slice_carrier_read_snapshot;
+struct Packet { pub data:&[u32]; }
+pub fn main_entry()->u32 {
+    let data:[u32;3]=[5,20,22];
+    let mut packet:Packet=Packet{data:data};
+    let before:&[u32]=packet.data;
+    packet.data=packet.data[1..];
+    packet.data=packet.data[1..];
+    if before.length!=3 || before[0]!=5 || packet.data.length!=1 || packet.data[0]!=22 { return 1; }
+    return 0;
+}

@@ -1,0 +1,17 @@
+module slice_loans_disjoint_join;
+fn set(first:&mut [u32],second:&mut [u32])->u32 {
+    first[0]=20;
+    second[0]=22;
+    return first[0]+second[0];
+}
+fn split(data:&mut [u32],pick:bool)->u32 {
+    let left:&mut [u32]=data[..2];
+    let selected:&mut [u32]=if pick { data[2..3] } else { data[3..] };
+    return set(left,selected);
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    if split(data,true)!=42 || data[2]!=22 || data[3]!=4 { return 1; }
+    if split(data,false)!=42 || data[3]!=22 { return 2; }
+    return 0;
+}

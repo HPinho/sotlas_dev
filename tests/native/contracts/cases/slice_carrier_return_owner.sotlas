@@ -1,0 +1,13 @@
+module slice_carrier_return_owner;
+struct Packet { pub data:&[u32]; }
+fn make_body(input:&[u32])->Packet {
+    let value:Packet=Packet{data:input};
+    return value;
+}
+fn consume(data:sole [u32;1])->void {}
+pub fn main_entry()->u32 {
+    let data:sole [u32;1]=[42];
+    let packet:Packet=make_body(data);
+    consume(data);
+    return packet.data[0];
+}

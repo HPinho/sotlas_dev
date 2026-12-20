@@ -1,0 +1,13 @@
+module slice_carrier_return_loan;
+struct Packet { pub data:&[u32]; }
+fn capture(input:&[u32])->Packet {
+    let value:Packet=Packet{data:input};
+    return value;
+}
+fn update(input:&mut [u32])->void { input[0]=42; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;1]=[7];
+    let packet:Packet=capture(data);
+    update(data);
+    return packet.data[0];
+}

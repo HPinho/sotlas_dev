@@ -99,8 +99,10 @@ with the same element type. The caller retains every such loan when it stores
 the result and can use the inputs again when the result leaves scope.
 
 The ABI covers independently compiled Sotlas sources and trusted artifacts
-produced from them. Passing carrier records by value, elements with resource
-ownership or array fields, and C FFI remain outside this profile.
+produced from them. Passing or returning carrier records across independent
+units, elements with resource ownership or array fields, and C FFI remain
+outside this profile. Internal functions can return carrier records with
+read-only slice fields using the native aggregate return convention.
 
 ### Source lists
 
