@@ -1,0 +1,8 @@
+module slice_field_rebind_shorter;
+struct Packet { pub view:&[u32]; }
+pub fn main_entry()->u32 {
+    let initial:[u32;1]=[7];
+    let mut packet:Packet=Packet{view:initial};
+    { let backing:[u32;1]=[42]; packet.view=backing; }
+    return packet.view[0];
+}

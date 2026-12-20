@@ -1,0 +1,10 @@
+module slice_field_rebind_exclusive_loan;
+struct Packet { pub view:&mut [u32]; }
+pub fn main_entry()->u32 {
+    let mut primary:[u32;1]=[2];
+    let mut replacement:[u32;1]=[7];
+    let shared:&[u32]=replacement[..];
+    let mut packet:Packet=Packet{view:primary};
+    packet.view=replacement;
+    return shared[0];
+}

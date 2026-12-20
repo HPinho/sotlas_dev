@@ -1,0 +1,11 @@
+module slice_field_rebind_move;
+struct Packet { pub view:&[u32]; }
+fn consume(data:sole [u32;1])->void {}
+pub fn main_entry()->u32 {
+    let initial:[u32;1]=[7];
+    let backing:sole [u32;1]=[42];
+    let mut packet:Packet=Packet{view:initial};
+    packet.view=backing;
+    consume(backing);
+    return packet.view[0];
+}

@@ -199,8 +199,9 @@ rejection of pointer-bearing records. Slice provenance contracts also cover
 disjoint call ranges, immutable split points, mutable returns with multiple
 possible origins and nominal record replacement. Slice field contracts cover
 reads, writes, forwarding, disjoint sibling fields and lexical reborrowing.
-Additional cases cover narrowing a stored view, preserving earlier read-only
-snapshots, returning records with read-only views and retaining their source
-loans in the caller. Negative cases reject owner moves with a live loan,
-local backing storage escaping with a result, replacement from an unrelated
-allocation and overlap in a conditional arm. The suite has 417 contracts.
+Additional cases cover rebinding to a second allocation, preserving earlier
+read-only snapshots and returning records with shared or exclusive views.
+Guarded ranges test symbolic ordering and retain runtime bounds checks.
+Resource views exercise checked scalar reads and exactly-once owner cleanup.
+Negative cases reject invalid escapes, conflicting loans, resource copies
+and mutation through a read-only resource view. The suite has 435 contracts.

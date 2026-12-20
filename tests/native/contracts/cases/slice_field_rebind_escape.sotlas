@@ -1,0 +1,9 @@
+module slice_field_rebind_escape;
+struct Packet { pub view:&mut [u32]; }
+fn bad(input:&mut [u32])->Packet {
+    let mut local:[u32;1]=[7];
+    let mut packet:Packet=Packet{view:input};
+    packet.view=local;
+    return packet;
+}
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,32 @@
+module slice_resource_cleanup;
+struct Token { pub slot:u32; pub amount:u32; }
+static mut occupied:[u32;2]=0;
+static mut closes:[u32;2]=0;
+
+fn acquire(slot:u32,amount:u32)->Token {
+    unsafe { occupied[slot]=amount; }
+    return Token{slot:slot,amount:amount};
+}
+fn release(batch:sole [Token;2])->void {
+    let first:u32=batch[0].slot;
+    let second:u32=batch[1].slot;
+    unsafe { occupied[first]=0; occupied[second]=0; closes[first]+=1; closes[second]+=1; }
+}
+fn check(view:&[sole Token])->u32 {
+    if view.length!=1 { return 0; }
+    let slot:u32=view[0].slot;
+    let amount:u32=view[0].amount;
+    if unsafe{occupied[slot]}!=amount { return 0; }
+    return amount;
+}
+fn work()->u32 {
+    using release let batch:sole [Token;2]=[acquire(0,17),acquire(1,42)];
+    let second:&[sole Token]=batch[1..];
+    return check(second);
+}
+pub fn main_entry()->u32 {
+    if work()!=42 { return 1; }
+    if unsafe{occupied[0]}!=0 || unsafe{occupied[1]}!=0 { return 2; }
+    if unsafe{closes[0]}!=1 || unsafe{closes[1]}!=1 { return 3; }
+    return 0;
+}

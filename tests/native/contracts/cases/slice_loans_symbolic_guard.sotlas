@@ -1,0 +1,20 @@
+module slice_loans_symbolic_guard;
+fn write(a:&mut [u32],b:&mut [u32])->void {
+    a[0]=20;
+    b[0]=22;
+}
+fn split(data:&mut [u32],left_end:usize,right_start:usize)->u32 {
+    if left_end<=right_start && left_end>0 {
+        let left:&mut [u32]=data[..left_end];
+        let right:&mut [u32]=data[right_start..];
+        write(left,right);
+        return left[0]+right[0];
+    }
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    if split(data,1,3)!=42 || data[1]!=2 || data[3]!=22 { return 1; }
+    if split(data,3,1)!=0 { return 2; }
+    return 0;
+}

@@ -1,0 +1,9 @@
+module slice_resource_early_move;
+struct Token { pub slot:u32; }
+fn release(batch:sole [Token;1])->void {}
+pub fn main_entry()->u32 {
+    let data:sole [Token;1]=[Token{slot:42}];
+    let loan:&[sole Token]=data[..];
+    release(data);
+    return loan[0].slot;
+}

@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1516](https://github.com/HPinho/sotlas_dev/actions/runs/50626996603)
-passed for `ed3e79c02adcfe6630053d90386974b9b4b275b0`.
+[CI #1517](https://github.com/HPinho/sotlas_dev/actions/runs/50666254751)
+passed for `3880ea62a558435fa8ec45a7ec4638a14ea94c24`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -80,10 +80,11 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Read-only scalar slices | Internal signatures and lexical bindings accept `&[T]` for supported integer, boolean and floating-point elements. Lengths and bounds count elements. The compiler checks element identity before calls, conditional selection and binding and applies the element stride for indexing and subslicing. Byte and UTF-8 queries require `u8` elements. |
 | Slice return lifetimes | Internal functions can return borrowed scalar slices derived from slice parameters or string literals. Caller-owned descriptors preserve the backing address and length. Return provenance follows local aliases, subslices, both arms of a conditional and slice-returning calls. The compiler rejects returns that can point into local storage or a by-value array parameter. |
 | Exclusive arrays with shared slice loans | Read-only slices can borrow scalar `sole` arrays. Lexical loans prevent transfer of the owner until the borrowed binding leaves scope. The compiler checks overlapping call arguments and keeps the owner live through index or subslice evaluation. |
-| Mutable scalar slices | Internal parameters and immutable bindings of type `&mut [T]` can write checked elements and form lexical reborrows. Simultaneous lexical loans and call arguments may use provably disjoint ranges. The checker follows immutable slice aliases, composes literal subslice offsets, recognizes adjacent ranges at a shared immutable pivot and checks each arm of a conditional range. Access to a potentially overlapping part of the source stays suspended until the child leaves scope. |
+| Mutable scalar slices | Internal parameters and immutable bindings of type `&mut [T]` can write checked elements and form lexical reborrows. Simultaneous loans can use provably disjoint ranges. The checker follows immutable slice aliases, composes literal offsets and checks each arm of a conditional range. A shared endpoint or an ordering comparison in an enclosing true branch can also prove disjointness. Bounds are still checked at run time. |
 | Mutable slice result origins | An internal function with exactly one mutable slice parameter of the result element type can return that parameter or a verified reborrow. The caller retains that origin through result bindings and forwarded calls. Returns rooted in local arrays and read-only results derived from mutable inputs are rejected. |
 | POD record slices | Borrow arrays of pointer-free records, index them using the record layout, copy elements by value and return a view with proven backing storage. Mutable views can replace whole records. The compiler checks nominal element identity, including records with identical field layouts. |
-| Slice fields in records | Local records store the address and length inline. A mutable field permits checked element writes and lexical reborrowing. A field of a mutable binding can be replaced with its own checked subview, and earlier read-only views retain their original bounds. Internal functions can return a locally constructed record with read-only fields borrowed from shared slice inputs or string literals. The caller keeps the input loans live while it stores the result. |
+| Slice fields in records | A mutable carrier binding can narrow a field or switch to an earlier allocation or slice parameter. The compiler retains every possible backing loan for the carrier's scope. Switching a mutable field requires it to be the carrier's only slice field. Internal functions can return a locally constructed record with read-only views or one mutable view derived from the sole slice input. Earlier read-only snapshots keep their original bounds. |
+| Resource element views | Use `&[sole T]` to observe scalar fields through a checked, read-only view of a `sole [T; N]` array. The native compiler tracks the loan on the entire owner and rejects element copies, mutation and iteration by value. This profile uses pointer-free element layouts and explicit owner cleanup, such as `using`. |
 | Separate slice ABI | Functions annotated with `@slice_abi` can pass and return scalar slices and slices of pointer-free records across independently compiled units. The linker requires matching types, permissions and record layouts. A mutable return retains all compatible input loans until the result leaves scope. See [native module builds](native_module_builds.md#separate-slice-abi). |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
@@ -172,14 +173,16 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Call splitting with constant ranges or a shared immutable pivot.
      - [x] Mutable returns with one or more compatible sources, including forwarding through calls.
      - [x] Disjoint lexical loans through immutable aliases, composed literal ranges and conditional selections.
-     - [ ] General symbolic bounds and arbitrary flow-sensitive alias proofs.
+     - [x] Symbolic ordering of immutable endpoint bindings in a positively guarded block.
+     - [ ] General arithmetic relations between endpoints and alias proofs across arbitrary control flow.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
      - [x] Read-only and whole-element mutable slices of pointer-free records.
-     - [x] Read-only and mutable slice fields in lexical records, including narrowing reassignment.
-     - [x] Internal record returns with read-only fields whose backing storage outlives the return.
+     - [x] Read-only and mutable slice fields in lexical records, including reassignment between earlier allocations with conservative loan retention.
+     - [x] Internal record returns with shared fields or one mutable field tied to the sole slice input.
      - [x] Versioned slice signatures, return origins and pointer-free record element layouts across separate modules.
-     - [ ] Resource-bearing elements, field reassignment across backing allocations and records that return or store mutable field loans outside their lexical scope.
+     - [x] Read-only resource element views with explicit cleanup of the backing owner.
+     - [ ] Per-element ownership and drop glue, arbitrary backing lifetime changes and escaping records with multiple mutable fields.
 
 ### Remaining priorities
 

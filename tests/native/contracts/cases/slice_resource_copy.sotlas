@@ -1,0 +1,4 @@
+module slice_resource_copy;
+struct Token { pub slot:u32; }
+fn copy(view:&[sole Token])->Token { return view[0]; }
+pub fn main_entry()->u32 { return 0; }

@@ -3369,7 +3369,7 @@ impl ScalarLowering {
 
     pub fn slice_element_record(self:&Self,index:usize)->u32 {
         let sem:Sema=Sema::new();
-        let element:u32=sem.slice_source_element(self.nodes,self.node_count,index,self.source,self.source_len,0);
+        let element:u32=sem.slice_source_element(self.nodes,self.node_count,index,self.source,self.source_len,0)&2147483647;
         if element<=16 || (element as usize)-16>=self.node_count { return 0; }
         let declaration:AstNode=unsafe{*(self.nodes+(element as usize)-16)};
         return self.find_struct(declaration.str_offset,declaration.str_len);
@@ -5058,7 +5058,7 @@ impl ScalarLowering {
                     body_scan = body_node.next_sibling;
                 }
                 if !has_body { return 0; }
-                if slice_sema.readonly_slice_carrier_result(self.nodes,self.node_count,callee_decl,
+                if slice_sema.slice_carrier_result(self.nodes,self.node_count,callee_decl,
                     self.source,self.source_len)!=0 { self.has_local_byte_views=true; }
                 if self.forwarded_return_call == expression_index {
                     aggregate_destination = self.return_destination;

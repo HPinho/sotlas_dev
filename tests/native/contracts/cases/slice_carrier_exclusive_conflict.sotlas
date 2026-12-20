@@ -1,0 +1,12 @@
+module slice_carrier_exclusive_conflict;
+struct Packet { pub data:&mut [u32]; }
+fn keep(input:&mut [u32])->Packet {
+    let packet:Packet=Packet{data:input};
+    return packet;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;1]=[7];
+    let held:Packet=keep(data);
+    data[0]=42;
+    return held.data[0];
+}

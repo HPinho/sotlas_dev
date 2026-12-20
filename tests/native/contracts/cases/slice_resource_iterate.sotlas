@@ -1,0 +1,7 @@
+module slice_resource_iterate;
+struct Token { pub slot:u32; }
+fn copy(view:&[sole Token])->u32 {
+    for item in view { return item.slot; }
+    return 0;
+}
+pub fn main_entry()->u32 { return 0; }

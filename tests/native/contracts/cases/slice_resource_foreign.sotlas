@@ -1,0 +1,4 @@
+module slice_resource_foreign;
+struct Token { pub slot:u32; }
+@slice_abi fn export(view:&[sole Token])->u32;
+pub fn main_entry()->u32 { return 0; }

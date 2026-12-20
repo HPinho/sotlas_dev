@@ -1,0 +1,12 @@
+module slice_loans_symbolic_bounds;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+fn split(data:&mut [u32],left_end:usize,right_start:usize)->void {
+    if left_end<=right_start {
+        write(data[..left_end],data[right_start..]);
+    }
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,2,3];
+    split(data,2,4);
+    return 0;
+}

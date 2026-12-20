@@ -1,7 +1,8 @@
 module slice_carrier_return_mutable;
 struct Packet { pub data:&mut [u32]; }
 fn bad(input:&mut [u32])->Packet {
-    let value:Packet=Packet{data:input};
+    let mut local:[u32;1]=[7];
+    let value:Packet=Packet{data:local};
     return value;
 }
 pub fn main_entry()->u32 { return 0; }

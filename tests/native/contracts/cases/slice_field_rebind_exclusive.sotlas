@@ -1,0 +1,16 @@
+module slice_field_rebind_exclusive;
+struct Packet { pub view:&mut [u32]; pub tag:u32; }
+pub fn main_entry()->u32 {
+    let mut primary:[u32;1]=[2];
+    let mut replacement:[u32;2]=[10,3];
+    {
+        let mut packet:Packet=Packet{view:primary,tag:7};
+        packet.view[0]=20;
+        packet.view=replacement[1..];
+        packet.view[0]=22;
+        packet.view=primary;
+        if packet.tag!=7 || packet.view[0]!=20 { return 1; }
+    }
+    if primary[0]+replacement[1]!=42 || replacement[0]!=10 { return 2; }
+    return 0;
+}

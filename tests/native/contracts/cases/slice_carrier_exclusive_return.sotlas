@@ -1,0 +1,24 @@
+module slice_carrier_exclusive_return;
+struct Packet { pub data:&mut [u32]; pub code:u32; }
+fn tail(input:&mut [u32],pick:bool)->Packet {
+    let packet:Packet=Packet{data:input[..],code:7};
+    if pick {
+        let rest:Packet=Packet{data:packet.data[1..],code:9};
+        return rest;
+    }
+    return packet;
+}
+fn forward(input:&mut [u32])->&mut [u32] {
+    let packet:Packet=tail(input,true);
+    return packet.data;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,2,3];
+    { let packet:Packet=tail(data,false);
+      if packet.code!=7 { return 1; }
+      packet.data[0]=20;
+      { let child:&mut [u32]=packet.data[1..]; child[0]=22; } }
+    { let rest:&mut [u32]=forward(data); rest[1]=42; }
+    if data[0]+data[1]!=42 || data[2]!=42 { return 2; }
+    return 0;
+}

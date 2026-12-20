@@ -1,0 +1,4 @@
+module slice_resource_write;
+struct Token { pub slot:u32; }
+fn mutate(view:&[sole Token])->void { view[0].slot=42; }
+pub fn main_entry()->u32 { return 0; }

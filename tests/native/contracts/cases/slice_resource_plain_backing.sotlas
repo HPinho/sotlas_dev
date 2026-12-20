@@ -1,0 +1,7 @@
+module slice_resource_plain_backing;
+struct Token { pub slot:u32; }
+fn peek(view:&[sole Token])->u32 { return view[0].slot; }
+pub fn main_entry()->u32 {
+    let data:[Token;1]=[Token{slot:42}];
+    return peek(data);
+}
