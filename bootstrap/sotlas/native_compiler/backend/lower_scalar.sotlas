@@ -3417,14 +3417,89 @@ impl ScalarLowering {
         return TargetSourceSlice{offset:start,length:size};
     }
 
-    pub fn slice_abi_symbol(mut self:&mut Self,name:TargetSourceSlice,function:usize)->TargetSourceSlice {
+    pub fn slice_abi_hex(self:&Self,destination:*mut u8,cursor:usize,value:u32,digits:usize)->usize {
+        let limit:usize=4096;
+        if cursor>limit || digits>limit-cursor { return 0; }
+        let alphabet:*const u8="0123456789abcdef";
+        let mut position:usize=0;
+        while position<digits {
+            let shift:u32=((digits-position-1) as u32)*4;
+            unsafe{*(destination+cursor+position)=*(alphabet+(((value>>shift)&15) as usize));}
+            position+=1;
+        }
+        return cursor+digits;
+    }
+
+    pub fn slice_abi_name(self:&Self,destination:*mut u8,cursor:usize,offset:usize,length:usize)->usize {
+        if offset>self.source_len || length>self.source_len-offset { return 0; }
+        let mut next:usize=self.slice_abi_hex(destination,cursor,length as u32,8);
+        let mut index:usize=0;
+        while next!=0 && index<length {
+            next=self.slice_abi_hex(destination,next,unsafe{*(self.source+offset+index)} as u32,2);
+            index+=1;
+        }
+        return next;
+    }
+
+    // Serialize the actual element layout, including nominal names and field
+    // order. Exact spellings of primitive types preserve signedness and width.
+    pub fn slice_abi_layout(self:&Self,destination:*mut u8,cursor:usize,record:u32,depth:usize)->usize {
+        if record==0 || record as usize>self.struct_count || depth>=32 { return 0; }
+        let index:usize=record as usize-1;
+        let mut next:usize=self.slice_abi_name(destination,cursor,self.struct_name_offsets[index],self.struct_name_lens[index]);
+        if next==0 { return 0; }
+        next=self.slice_abi_hex(destination,next,self.struct_sizes[index],8);
+        if next==0 { return 0; }
+        next=self.slice_abi_hex(destination,next,self.struct_alignments[index],8);
+        if next==0 { return 0; }
+        next=self.slice_abi_hex(destination,next,self.struct_field_counts[index],8);
+        let mut field:usize=self.struct_field_starts[index] as usize;
+        let end:usize=field+self.struct_field_counts[index] as usize;
+        while next!=0 && field<end {
+            next=self.slice_abi_name(destination,next,self.field_name_offsets[field],self.field_name_lens[field]);
+            if next==0 || self.field_array_types[field]!=0 || self.field_array_structs[field]!=0 { return 0; }
+            next=self.slice_abi_hex(destination,next,self.field_offsets[field],8);
+            if next==0 { return 0; }
+            next=self.slice_abi_hex(destination,next,self.field_byte_counts[field],8);
+            if next==0 { return 0; }
+            if self.field_struct_ids[field]!=0 {
+                next=self.slice_abi_hex(destination,next,1,2);
+                if next==0 { return 0; }
+                next=self.slice_abi_layout(destination,next,self.field_struct_ids[field],depth+1);
+            } else {
+                let type_ref:usize=self.field_type_refs[field];
+                if type_ref==0 || type_ref>=self.node_count { return 0; }
+                let typ:AstNode=unsafe{*(self.nodes+type_ref)};
+                let tag:u32=self.field_type_tags[field];
+                if tag==TargetTypeTag::Pointer as u32 || tag==TargetTypeTag::Invalid as u32 { return 0; }
+                next=self.slice_abi_hex(destination,next,0,2);
+                if next==0 { return 0; }
+                next=self.slice_abi_name(destination,next,typ.str_offset,typ.str_len);
+            }
+            field+=1;
+        }
+        return next;
+    }
+
+    pub fn slice_abi_slot(self:&Self,destination:*mut u8,cursor:usize,typ:usize)->usize {
         let sem:Sema=Sema::new();
+        let code:u32=sem.slice_abi_type_code(self.nodes,self.node_count,typ,self.source,self.source_len);
+        if code==0 { return 0; }
+        let mut next:usize=self.slice_abi_hex(destination,cursor,code,2);
+        if next==0 || (code!=97 && code!=129) { return next; }
+        let element:u32=sem.slice_scalar_type(self.nodes,self.node_count,typ,self.source,self.source_len,false);
+        let declaration:AstNode=unsafe{*(self.nodes+((element-16) as usize))};
+        let record:u32=self.find_struct(declaration.str_offset,declaration.str_len);
+        next=self.slice_abi_layout(destination,next,record,0);
+        if next==0 || next>=4096 { return 0; }
+        unsafe{*(destination+next)=120;}
+        return next+1;
+    }
+
+    pub fn slice_abi_symbol(mut self:&mut Self,name:TargetSourceSlice,function:usize)->TargetSourceSlice {
         let prefix:*const u8="__sotlas_slice_v1_";
-        let digits:*const u8="0123456789abcdef";
         let start:usize=unsafe{g_extended_len};
-        let parameter_count:u32=self.function_parameter_count_from_ast(function);
-        let size:usize=(parameter_count as usize)*2+21+name.length;
-        if start>TARGET_EXTENDED_SOURCE_CAPACITY || size>TARGET_EXTENDED_SOURCE_CAPACITY-start {
+        if start>TARGET_EXTENDED_SOURCE_CAPACITY || TARGET_EXTENDED_SOURCE_CAPACITY-start<4096 {
             return TargetSourceSlice::empty();
         }
         let destination:*mut u8=unsafe{(self.source as *mut u8)+start};
@@ -3438,25 +3513,22 @@ impl ScalarLowering {
         while child!=0 && child<self.node_count {
             let declaration:AstNode=unsafe{*(self.nodes+child)};
             if declaration.kind==AstKind::ParamDecl {
-                let code:u32=sem.slice_abi_type_code(self.nodes,self.node_count,declaration.first_child,self.source,self.source_len);
-                if code==0 || code>255 { return TargetSourceSlice::empty(); }
-                unsafe{*(destination+cursor)=*(digits+((code>>4) as usize));
-                    *(destination+cursor+1)=*(digits+((code&15) as usize));}
-                cursor+=2;
+                cursor=self.slice_abi_slot(destination,cursor,declaration.first_child);
+                if cursor==0 { return TargetSourceSlice::empty(); }
             } else if declaration.kind==AstKind::TypeRef { result_type=child; }
             child=declaration.next_sibling;
         }
-        let result:u32=sem.slice_abi_type_code(self.nodes,self.node_count,result_type,self.source,self.source_len);
-        if result==0 || result>255 || cursor+3+name.length!=size { return TargetSourceSlice::empty(); }
-        unsafe{*(destination+cursor)=*(digits+((result>>4) as usize));
-            *(destination+cursor+1)=*(digits+((result&15) as usize));
-            *(destination+cursor+2)=95;}
-        cursor+=3;
+        cursor=self.slice_abi_slot(destination,cursor,result_type);
+        let limit:usize=4096;
+        if cursor==0 || cursor>=limit || name.length>limit-cursor-1 { return TargetSourceSlice::empty(); }
+        unsafe{*(destination+cursor)=95;}
+        cursor+=1;
         let mut position:usize=0;
         while position<name.length {
             unsafe{*(destination+cursor+position)=*(self.source+name.offset+position);}
             position+=1;
         }
+        let size:usize=cursor+name.length;
         unsafe{g_extended_len=start+size;}
         return TargetSourceSlice{offset:start,length:size};
     }
@@ -5263,7 +5335,7 @@ impl ScalarLowering {
                     }
                     let mut val_id:u32=0;
                     let sem:Sema=Sema::new();
-                    if f_type==TargetTypeTag::Pointer && sem.readonly_slice_field(self.nodes,self.node_count,
+                    if f_type==TargetTypeTag::Pointer && sem.borrowed_slice_field(self.nodes,self.node_count,
                         self.field_type_refs[f_idx],self.source,self.source_len) {
                         val_id=self.byte_view_argument(val_expr_index,first_parameter,parameter_count);
                         self.has_local_byte_views=true;

@@ -7520,7 +7520,7 @@ fn elf_slice_abi_machine_type(code:u32)->u32 {
     if code==10 { return TargetTypeTag::I64 as u32; }
     if code==11 { return TargetTypeTag::Bool as u32; }
     if code==12 { return TargetTypeTag::Void as u32; }
-    if (code>=33 && code<=44) || (code>=65 && code<=76) { return TargetTypeTag::Pointer as u32; }
+    if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 { return TargetTypeTag::Pointer as u32; }
     return 0;
 }
 
@@ -7533,7 +7533,8 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
     let mut index:u32=0;
     let mut has_slice:bool=false;
     let mut mutable_count:u32=0;
-    let mut mutable_code:u32=0;
+    let mut mutable_slots:[usize;24]=0;
+    let mut mutable_lengths:[usize;24]=0;
     while cursor<length && length-cursor>=4 && index<=24 {
         let high:u32=elf_slice_abi_hex(unsafe{*(object+cursor)});
         let low:u32=elf_slice_abi_hex(unsafe{*(object+cursor+1)});
@@ -7542,10 +7543,34 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         let typ:u32=elf_slice_abi_machine_type(code);
         if typ==0 { return false; }
         let slice:bool=typ==TargetTypeTag::Pointer as u32;
-        if unsafe{*(object+cursor+2)}==95 {
-            if unsafe{*(object+cursor+3)}==0 { return false; }
+        let mutable:bool=(code>=65 && code<=76) || code==129;
+        let slot:usize=cursor;
+        cursor+=2;
+        if code==97 || code==129 {
+            while cursor<length && cursor-name<4096 && elf_slice_abi_hex(unsafe{*(object+cursor)})<16 { cursor+=1; }
+            let layout_length:usize=cursor-slot-2;
+            if cursor>=length || layout_length==0 || (layout_length&1)!=0 || unsafe{*(object+cursor)}!=120 { return false; }
+            cursor+=1;
+        }
+        let slot_length:usize=cursor-slot;
+        if cursor>=length { return false; }
+        if unsafe{*(object+cursor)}==95 {
+            if length-cursor<2 || unsafe{*(object+cursor+1)}==0 { return false; }
             if slice {
-                if code>=65 && (mutable_count!=1 || mutable_code!=code) { return false; }
+                if mutable {
+                    let mut found:bool=false;
+                    let mut candidate:u32=0;
+                    while candidate<mutable_count {
+                        let mut byte:usize=0;
+                        let origin:usize=mutable_slots[candidate as usize];
+                        if mutable_lengths[candidate as usize]==slot_length {
+                            while byte<slot_length && unsafe{*(object+slot+byte)}==unsafe{*(object+origin+byte)} { byte+=1; }
+                            if byte==slot_length { found=true; }
+                        }
+                        candidate+=1;
+                    }
+                    if !found { return false; }
+                }
                 return index<count && index+1==count && result==TargetTypeTag::Void as u32
                     && get_u32(object,length,at+12+(index as usize)*4)==TargetTypeTag::Pointer as u32;
             }
@@ -7554,8 +7579,12 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         if index>=count || typ==TargetTypeTag::Void as u32
             || get_u32(object,length,at+12+(index as usize)*4)!=typ { return false; }
         if slice { has_slice=true; }
-        if code>=65 { mutable_count+=1; mutable_code=code; }
-        cursor+=2;
+        if mutable {
+            if mutable_count>=24 { return false; }
+            mutable_slots[mutable_count as usize]=slot;
+            mutable_lengths[mutable_count as usize]=slot_length;
+            mutable_count+=1;
+        }
         index+=1;
     }
     return false;

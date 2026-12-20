@@ -1,0 +1,12 @@
+module slice_provenance_returned_two_conflict;
+fn select(first:&mut [u32],second:&mut [u32],pick:bool)->&mut [u32] {
+    if pick { return first; }
+    return second;
+}
+pub fn main_entry()->u32 {
+    let mut first:[u32;1]=[1];
+    let mut second:[u32;1]=[2];
+    let child:&mut [u32]=select(first,second,true);
+    second[0]=42;
+    return child[0];
+}

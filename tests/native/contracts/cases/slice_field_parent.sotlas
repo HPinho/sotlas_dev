@@ -1,0 +1,8 @@
+module slice_field_parent;
+struct Frame { pub body:&mut [u32]; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let frame:Frame=Frame{body:data};
+    data[0]=42;
+    return frame.body[0];
+}

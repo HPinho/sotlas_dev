@@ -1,0 +1,16 @@
+module slice_field_write;
+struct Frame { pub body:&mut [u32]; }
+fn update(view:&mut [u32])->void { view[0]=21; }
+fn tail(view:&mut [u32])->&mut [u32] {
+    let frame:Frame=Frame{body:view[1..]};
+    update(frame.body);
+    { let loan:&mut [u32]=frame.body[1..]; loan[0]=12; }
+    frame.body[1]+=9;
+    return frame.body;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[0,1,2];
+    { let result:&mut [u32]=tail(data); if result[0]+result[1]!=42 { return 1; } }
+    if data[1]+data[2]!=42 { return 2; }
+    return 0;
+}

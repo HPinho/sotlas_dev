@@ -1,0 +1,14 @@
+module slice_field_split;
+struct Frame { pub head:&mut [u32]; pub tail:&[u32]; }
+fn set(head:&mut [u32],tail:&[u32])->void {
+    head[0]=tail[0]+2;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,40];
+    let pivot:usize=1;
+    { let frame:Frame=Frame{head:data[..pivot],tail:data[pivot..]};
+      set(frame.head,frame.tail);
+      if frame.head[0]!=42 || frame.tail[0]!=40 { return 1; } }
+    if data[0]!=42 { return 2; }
+    return 0;
+}

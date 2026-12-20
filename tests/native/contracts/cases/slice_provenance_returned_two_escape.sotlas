@@ -1,0 +1,9 @@
+module slice_provenance_returned_two_escape;
+fn select(first:&mut [u32],second:&mut [u32],pick:bool)->&mut [u32] {
+    return if pick { first } else { second };
+}
+fn invalid(view:&mut [u32],pick:bool)->&mut [u32] {
+    let mut local:[u32;1]=[7];
+    return select(view,local,pick);
+}
+pub fn main_entry()->u32 { return 0; }

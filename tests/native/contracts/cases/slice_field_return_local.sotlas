@@ -1,0 +1,8 @@
+module slice_field_return_local;
+struct Frame { pub body:&mut [u32]; }
+fn invalid(original:&mut [u32])->&mut [u32] {
+    let mut storage:[u32;1]=[42];
+    let frame:Frame=Frame{body:storage};
+    return frame.body;
+}
+pub fn main_entry()->u32 { return 0; }

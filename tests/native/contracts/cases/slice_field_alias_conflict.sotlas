@@ -1,0 +1,7 @@
+module slice_field_alias_conflict;
+struct Frame { pub left:&mut [u32]; pub right:&[u32]; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let frame:Frame=Frame{left:data,right:data};
+    return frame.left[0]+frame.right[0];
+}

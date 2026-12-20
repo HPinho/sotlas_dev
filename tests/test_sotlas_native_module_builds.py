@@ -101,16 +101,18 @@ class NativeModuleBuildTests(unittest.TestCase):
     def test_separate_slice_contracts_preserve_mutable_return_origins(self):
         provider = self.source('slice provider',
             'struct ReadFrame { pub view:&[u32]; }'
-            '@slice_abi pub fn tail(data:&mut [u32], index:usize)->&mut [u32] {'
-            'data[0]=7; return data[index..]; }'
+            '@slice_abi pub fn tail(data:&mut [u32], spare:&mut [u32], pick:bool)->&mut [u32] {'
+            'data[0]=7; return if pick { data[1..] } else { spare }; }'
             '@slice_abi pub fn read(data:&[u32])->u32 {'
             'let frame:ReadFrame=ReadFrame{view:data}; return frame.view[0]+frame.view[1]; }')
         caller = self.source('slice caller',
-            '@slice_abi fn tail(data:&mut [u32], index:usize)->&mut [u32];'
+            '@slice_abi fn tail(data:&mut [u32], spare:&mut [u32], pick:bool)->&mut [u32];'
             '@slice_abi fn read(data:&[u32])->u32;'
             'pub fn main_entry()->u32 { let mut data:[u32;3]=[1,2,9];'
-            '{ let result:&mut [u32]=tail(data,1); result[0]=26; }'
-            'return data[0]+read(data[1..]); }')
+            'let mut spare:[u32;1]=[0];'
+            '{ let result:&mut [u32]=tail(data,spare,true); result[0]=26; }'
+            '{ let result:&mut [u32]=tail(data,spare,false); result[0]=1; }'
+            'return data[0]+read(data[1..])+spare[0]-1; }')
         sources = self.manifest('typed slice units', [caller, provider])
         for target in ('elf', 'pe', 'macho'):
             with self.subTest(target=target):
@@ -143,6 +145,51 @@ class NativeModuleBuildTests(unittest.TestCase):
             'let result:&mut [u32]=tail(data); data[0]=9; return result[0]; }')
         sources = self.manifest('invalid caller unit', [caller])
         self.build('pe', sources, expected=6)
+
+    def test_separate_record_slices_use_the_same_layout_and_write_through(self):
+        record = ('struct Header { pub tag:u8; pub value:u32; }'
+                  'struct Item { pub header:Header; pub count:u64; }')
+        provider = self.source('record provider', record
+            + '@slice_abi pub fn tail(items:&mut [Item])->&mut [Item] {'
+            'items[0]=Item{header:Header{tag:1,value:7},count:1}; return items[1..]; }'
+            '@slice_abi pub fn read(items:&[Item])->u32 {'
+            'return items[0].header.value+items[1].header.value; }')
+        caller = self.source('record caller', record
+            + '@slice_abi fn tail(items:&mut [Item])->&mut [Item];'
+            '@slice_abi fn read(items:&[Item])->u32;'
+            'pub fn main_entry()->u32 { let mut items:[Item;2]=['
+            'Item{header:Header{tag:2,value:10},count:1},'
+            'Item{header:Header{tag:3,value:20},count:2}];'
+            '{ let rest:&mut [Item]=tail(items);'
+            'rest[0]=Item{header:Header{tag:4,value:35},count:2}; }'
+            'return read(items); }')
+        manifest = self.manifest('record slice units', [caller, provider])
+        for target in ('elf', 'pe', 'macho'):
+            with self.subTest(target=target):
+                self.build(target, manifest)
+                self.verify(target)
+
+    def test_separate_record_slices_reject_incompatible_layout_before_execution(self):
+        caller = self.source('record layout caller',
+            'struct Header { pub tag:u8; pub value:u32; }'
+            'struct Item { pub header:Header; pub count:u64; }'
+            '@slice_abi fn read(items:&[Item])->u32;'
+            'pub fn main_entry()->u32 { let items:[Item;1]=['
+            'Item{header:Header{tag:1,value:42},count:0}]; return read(items); }')
+        for fields in ('pub value:u32; pub tag:u8;', 'pub tag:u8; pub value:i32;',
+                       'pub kind:u8; pub value:u32;'):
+            with self.subTest(fields=fields):
+                provider = self.source('record layout provider',
+                    'struct Header { ' + fields + ' }'
+                    'struct Item { pub header:Header; pub count:u64; }'
+                    '@slice_abi pub fn read(items:&[Item])->u32 {'
+                    'return items[0].header.value as u32; }')
+                manifest = self.manifest('record layout mismatch', [caller, provider])
+                for target in ('elf', 'pe', 'macho'):
+                    artifact = self.output(target)
+                    artifact.write_bytes(b'previous image')
+                    self.build(target, manifest, expected=9)
+                    self.assertEqual(artifact.read_bytes(), b'previous image')
 
     def test_slice_boundary_refuses_foreign_and_unchecked_pointer_signatures(self):
         cases = (
