@@ -388,3 +388,9 @@ reject slice_provenance_returned_two cases/slice_provenance_returned_two.sotlas
 reject slice_provenance_returned_downgrade cases/slice_provenance_returned_downgrade.sotlas
 pass slice_provenance_record_write cases/slice_provenance_record_write.sotlas
 reject slice_provenance_record_mismatch cases/slice_provenance_record_mismatch.sotlas
+pass slice_field_read cases/slice_field_read.sotlas
+pass slice_field_owner cases/slice_field_owner.sotlas
+reject slice_field_move cases/slice_field_move.sotlas
+reject slice_field_escape cases/slice_field_escape.sotlas
+reject slice_field_copy cases/slice_field_copy.sotlas
+reject slice_field_mutable cases/slice_field_mutable.sotlas

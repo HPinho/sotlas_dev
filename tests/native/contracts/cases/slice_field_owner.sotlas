@@ -1,0 +1,13 @@
+module slice_field_owner;
+
+struct Packet { pub body:&[u32]; }
+fn consume(owner:sole [u32;2])->u32 { return owner[0]; }
+pub fn main_entry()->u32 {
+    let owner:sole [u32;2]=[7,12];
+    {
+        let packet:Packet=Packet{body:owner};
+        if packet.body[1]!=12 { return 1; }
+    }
+    if consume(owner)!=7 { return 2; }
+    return 0;
+}

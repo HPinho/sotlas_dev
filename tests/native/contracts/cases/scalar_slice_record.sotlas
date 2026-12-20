@@ -1,4 +1,5 @@
 module scalar_slice_record;
 
 struct Saved { pub view:&[u32]; }
+fn escape(view:Saved)->Saved { return view; }
 pub fn main_entry()->u32 { return 0; }

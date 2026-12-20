@@ -2761,6 +2761,7 @@ impl CEmitter {
     }
 
     pub fn emit_function_prototype(mut self: &mut Self, fn_index: usize) -> bool {
+        if self.valid_node(fn_index) && unsafe{(*(self.nodes+fn_index)).int_value}==2 { return false; }
         return self.emit_function_signature(fn_index)
             && self.write_str(";\n", 2);
     }

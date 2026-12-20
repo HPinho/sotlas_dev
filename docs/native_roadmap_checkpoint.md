@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1512](https://github.com/HPinho/sotlas_dev/actions/runs/50531503822)
-passed for `b78ccd4a47de2e1f66b14bc927d176602d88b859`.
+[CI #1513](https://github.com/HPinho/sotlas_dev/actions/runs/50551461825)
+passed for `4a86a0c0d879c1e9ff2b6c36a5ebc1be53285707`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -83,6 +83,8 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Mutable scalar slices | Internal parameters and immutable bindings of type `&mut [T]` can write checked elements and form lexical reborrows. Reborrowing suspends access to the source binding until the child leaves scope. At calls, the compiler proves disjoint intervals with literal endpoints or a shared immutable pivot between direct subslices. Other potentially overlapping loans are rejected. |
 | Mutable slice result origins | An internal function with exactly one mutable slice parameter of the result element type can return that parameter or a verified reborrow. The caller retains that origin through result bindings and forwarded calls. Returns rooted in local arrays and read-only results derived from mutable inputs are rejected. |
 | POD record slices | Borrow arrays of pointer-free records, index them using the record layout, copy elements by value and return a view with proven backing storage. Mutable views can replace whole records. The compiler checks nominal element identity, including records with identical field layouts. |
+| Lexical slice fields | Immutable local records can store read-only slice fields. Field access preserves the underlying loan, including when the field is passed to another function or returned from a caller-owned source. The record remains lexical and the compiler checks that owner moves and overlapping mutable loans cannot invalidate its fields. |
+| Separate scalar slice ABI | Functions annotated with `@slice_abi` can import or export read-only and mutable scalar slices across independently compiled units. The linker verifies versioned element and permission codes against both machine ABI notes. Mutable returns use the unique mutable input as their origin. See [native module builds](native_module_builds.md#separate-scalar-slice-abi). |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |
@@ -173,7 +175,10 @@ Seven of the eight capabilities tracked here have executable contracts.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
      - [x] Read-only and whole-element mutable slices of pointer-free records.
-     - [ ] Resource-bearing elements, slice fields and separate-module contracts.
+     - [x] Read-only slice fields in immutable lexical records.
+     - [x] Versioned scalar slice signatures and return origins across separate modules.
+     - [ ] Resource-bearing elements, escaping or mutable slice fields, and
+       separate-module layout contracts for aggregate elements.
 
 ### Remaining priorities
 

@@ -98,6 +98,65 @@ class NativeModuleBuildTests(unittest.TestCase):
         self.assertIn(b':2:', result.stderr)
         self.assertEqual(self.output('pe').read_bytes(), b'previous image')
 
+    def test_separate_slice_contracts_preserve_mutable_return_origins(self):
+        provider = self.source('slice provider',
+            'struct ReadFrame { pub view:&[u32]; }'
+            '@slice_abi pub fn tail(data:&mut [u32], index:usize)->&mut [u32] {'
+            'data[0]=7; return data[index..]; }'
+            '@slice_abi pub fn read(data:&[u32])->u32 {'
+            'let frame:ReadFrame=ReadFrame{view:data}; return frame.view[0]+frame.view[1]; }')
+        caller = self.source('slice caller',
+            '@slice_abi fn tail(data:&mut [u32], index:usize)->&mut [u32];'
+            '@slice_abi fn read(data:&[u32])->u32;'
+            'pub fn main_entry()->u32 { let mut data:[u32;3]=[1,2,9];'
+            '{ let result:&mut [u32]=tail(data,1); result[0]=26; }'
+            'return data[0]+read(data[1..]); }')
+        sources = self.manifest('typed slice units', [caller, provider])
+        for target in ('elf', 'pe', 'macho'):
+            with self.subTest(target=target):
+                self.build(target, sources)
+                self.verify(target)
+
+    def test_separate_slice_contract_rejects_same_width_signature_mismatch(self):
+        caller = self.source('slice caller signature',
+            '@slice_abi fn read(v:&[u32])->u32;'
+            'pub fn main_entry()->u32 { let a:[u32;1]=[42]; return read(a); }')
+        cases = (
+            '@slice_abi pub fn read(v:&[i32])->u32 { return v[0] as u32; }',
+            '@slice_abi pub fn read(v:&mut [u32])->u32 { return v[0]; }',
+            '@slice_abi pub fn read(v:&[u32])->i32 { return v[0] as i32; }',
+        )
+        for case in cases:
+            with self.subTest(provider=case):
+                provider = self.source('slice provider signature', case)
+                sources = self.manifest('incompatible slice units', [caller, provider])
+                for target in ('elf', 'pe', 'macho'):
+                    artifact = self.output(target)
+                    artifact.write_bytes(b'previous image')
+                    self.build(target, sources, expected=9)
+                    self.assertEqual(artifact.read_bytes(), b'previous image')
+
+    def test_separate_mutable_result_keeps_caller_root_exclusive(self):
+        caller = self.source('slice caller with overlapping write',
+            '@slice_abi fn tail(data:&mut [u32])->&mut [u32];'
+            'pub fn main_entry()->u32 { let mut data:[u32;2]=[1,2];'
+            'let result:&mut [u32]=tail(data); data[0]=9; return result[0]; }')
+        sources = self.manifest('invalid caller unit', [caller])
+        self.build('pe', sources, expected=6)
+
+    def test_slice_boundary_refuses_foreign_and_unchecked_pointer_signatures(self):
+        cases = (
+            ('@extern(C) @slice_abi fn read(v:&[u32])->u32;', 5),
+            ('@extern(C) fn read(v:&[u32])->u32;', 6),
+            ('@slice_abi fn read(v:&[u32], p:*const u32)->u32;', 6),
+        )
+        for signature, expected in cases:
+            with self.subTest(signature=signature):
+                source = self.source('invalid slice signature', signature
+                                     + 'pub fn main_entry()->u32 { return 42; }')
+                manifest = self.manifest('invalid signature unit', [source])
+                self.build('pe', manifest, expected=expected)
+
     def test_duplicate_public_symbols_are_not_silently_concatenated(self):
         first = self.source('duplicate unit one', 'pub fn main_entry()->u32{return 42;}')
         second = self.source('duplicate unit two', 'pub fn main_entry()->u32{return 1;}')

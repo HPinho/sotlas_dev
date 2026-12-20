@@ -1,0 +1,10 @@
+module slice_field_mutable;
+
+struct Packet { pub body:&[u32]; }
+fn update(data:&mut [u32])->void { data[0]=7; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let packet:Packet=Packet{body:data};
+    update(data);
+    return packet.body[0];
+}

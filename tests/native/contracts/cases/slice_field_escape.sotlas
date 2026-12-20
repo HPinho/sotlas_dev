@@ -1,0 +1,9 @@
+module slice_field_escape;
+
+struct Packet { pub body:&[u32]; }
+fn escape()->&[u32] {
+    let data:[u32;2]=[1,2];
+    let packet:Packet=Packet{body:data[..]};
+    return packet.body;
+}
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,10 @@
+module slice_field_move;
+
+struct Packet { pub body:&[u32]; }
+fn consume(owner:sole [u32;2])->u32 { return owner[0]; }
+pub fn main_entry()->u32 {
+    let owner:sole [u32;2]=[7,12];
+    let packet:Packet=Packet{body:owner};
+    let number:u32=consume(owner);
+    return number+packet.body[0];
+}

@@ -197,4 +197,6 @@ alias conflicts in blocks and calls, and return escapes. Record slice
 contracts cover layout, iteration, by-value reads, nominal type checking and
 rejection of pointer-bearing records. Slice provenance contracts also cover
 disjoint call ranges, immutable split points, mutable return origins and
-nominal record replacement. The suite has 389 contracts.
+nominal record replacement. Slice field contracts cover reads and forwarding,
+return provenance, lexical owner lifetime and rejection of escaping records
+and overlapping mutable loans. The suite has 395 contracts.

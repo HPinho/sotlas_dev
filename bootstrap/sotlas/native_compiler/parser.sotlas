@@ -1530,7 +1530,7 @@ impl Parser {
         return self.parse_expression_statement();
     }
 
-    // Return the packed bit, or -1 on malformed/unsupported layout requests.
+    // Return declaration flags, or -1 on malformed attributes.
     // Keep it on the declaration rather than scanning source text in lowering.
     pub fn parse_declaration_attributes(mut self: &mut Self) -> i64 {
         let mut packed: i64 = 0;
@@ -1538,14 +1538,18 @@ impl Parser {
             self.advance();
             let is_packed: bool = self.token_word(self.current(),"packed",6);
             let is_repr: bool = self.token_word(self.current(),"repr",4);
+            let is_slice_abi:bool=self.token_word(self.current(),"slice_abi",9);
+            let is_extern:bool=self.token_word(self.current(),"extern",6);
             if self.token_word(self.current(),"aligned",7)
                 || self.token_word(self.current(),"align",5) { self.reject_current();return -1; }
-            if is_packed { packed = 1; }
+            if is_packed { packed = packed|1; }
+            if is_slice_abi { packed=packed|2; }
+            if is_extern { packed=packed|4; }
             if !self.is_at_end() && !self.match_token(TokenKind::OpenParen) && !self.match_token(TokenKind::At) && !self.match_token(TokenKind::SemiColon) {
                 self.advance();
             }
             if self.match_token(TokenKind::OpenParen) {
-                if is_packed { self.reject_current();return -1; }
+                if is_packed || is_slice_abi { self.reject_current();return -1; }
                 self.advance();
                 let mut repr_value: bool = true;
                 while !self.is_at_end() && !self.match_token(TokenKind::CloseParen) {
@@ -1561,7 +1565,7 @@ impl Parser {
                     }
                     if self.token_word(self.current(),"packed",6) {
                         if !is_repr { self.reject_current();return -1; }
-                        packed = 1;
+                        packed = packed|1;
                     } else if self.token_word(self.current(),"aligned",7)
                         || self.token_word(self.current(),"align",5)
                         || self.match_token(TokenKind::OpenParen) { self.reject_current();return -1; }
@@ -1583,10 +1587,13 @@ impl Parser {
             self.advance();
             let following: i64 = self.parse_declaration_attributes();
             if following < 0 || self.error_count != 0 { return 0; }
-            if following == 1 { packed = 1; }
+            packed=packed|following;
         }
         let inner: Token = self.current();
-        if packed == 1 && inner.kind != TokenKind::KwStruct { self.reject_current();return 0; }
+        if ((packed&1)!=0 && inner.kind!=TokenKind::KwStruct)
+            || ((packed&2)!=0 && (inner.kind!=TokenKind::KwFn || (packed&4)!=0)) {
+            self.reject_current();return 0;
+        }
         if inner.kind == TokenKind::KwMould {
             self.advance();
             self.expect(TokenKind::OpenBrace);
@@ -1610,6 +1617,7 @@ impl Parser {
             if fn_node == 0 {
                 return 0;
             }
+            if (packed&2)!=0 { unsafe{(*(self.nodes+fn_node)).int_value=2;} }
             let name_tok: Token = self.expect(TokenKind::Ident);
             if self.error_count != 0 || !self.set_node_text(fn_node, name_tok) {
                 return 0;
@@ -1718,7 +1726,7 @@ impl Parser {
             }
             let struct_node: usize = self.alloc_node(struct_kind, inner.span);
             if struct_node == 0 { return 0; }
-            unsafe { (*(self.nodes + struct_node)).int_value = packed; }
+            unsafe { (*(self.nodes + struct_node)).int_value = packed&1; }
             let name_tok: Token = self.expect(TokenKind::Ident);
             if !self.set_node_text(struct_node, name_tok) {
                 return 0;

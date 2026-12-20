@@ -1,0 +1,19 @@
+module slice_field_read;
+
+struct Packet { pub code:u32; pub body:&[u32]; }
+fn sum(data:&[u32])->u32 {
+    let mut total:u32=0;
+    for n in data { total+=n; }
+    return total;
+}
+fn tail(data:&[u32])->&[u32] {
+    let packet:Packet=Packet{code:7,body:data[1..]};
+    if packet.code!=7 { return data[..0]; }
+    return packet.body;
+}
+pub fn main_entry()->u32 {
+    let data:[u32;3]=[9,11,17];
+    let packet:Packet=Packet{code:42,body:tail(data)};
+    if packet.body.length!=2 || packet.body[1]!=17 || sum(packet.body)!=28 || packet.code!=42 { return 1; }
+    return 0;
+}

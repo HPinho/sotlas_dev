@@ -81,6 +81,26 @@ file-identity and atomic-output implementation.
 
 ## List and compilation semantics
 
+### Separate scalar slice ABI
+
+The native compiler accepts `@slice_abi` on both the provider's definition
+and the caller's bodyless declaration. Parameters and results may use slices
+of the supported primitive elements. Plain parameters and results use the
+integer or boolean ABI, with `void` available as a result.
+
+The compiler encodes parameter and result types, element types and mutability
+in a versioned symbol. The linker checks those codes against the machine
+signature in each object's ABI note and resolves an import only against a
+matching definition. Slice results use a caller-provided descriptor. Mutable
+results must derive from the unique mutable slice parameter of the same type.
+The caller keeps its loan active when it stores that result.
+
+The ABI covers independently compiled Sotlas sources and trusted artifacts
+produced from them. Aggregate element layouts, carrier records with slice
+fields and C FFI remain outside this profile.
+
+### Source lists
+
 - One path per line; LF/CRLF, blank lines, `#` comment lines and horizontal
   whitespace around each path are accepted. Do not quote paths with spaces.
 - Relative paths resolve against the process working directory, matching

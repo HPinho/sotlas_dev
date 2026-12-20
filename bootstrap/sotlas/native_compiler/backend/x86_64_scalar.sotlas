@@ -7507,7 +7507,67 @@ pub fn elf_integer_abi_manifest(object: *const u8, length: usize) -> usize {
     return manifest;
 }
 
-fn elf_integer_abi_signature(object: *const u8, length: usize, at: usize) -> bool {
+fn elf_slice_abi_hex(byte:u8)->u32 {
+    if byte>=48 && byte<=57 { return (byte as u32)-48; }
+    if byte>=97 && byte<=102 { return (byte as u32)-87; }
+    return 16;
+}
+
+fn elf_slice_abi_machine_type(code:u32)->u32 {
+    if code>=1 && code<=4 { return code+6; }
+    if code>=5 && code<=8 { return code-3; }
+    if code==9 { return TargetTypeTag::U64 as u32; }
+    if code==10 { return TargetTypeTag::I64 as u32; }
+    if code==11 { return TargetTypeTag::Bool as u32; }
+    if code==12 { return TargetTypeTag::Void as u32; }
+    if (code>=33 && code<=44) || (code>=65 && code<=76) { return TargetTypeTag::Pointer as u32; }
+    return 0;
+}
+
+// The symbol records the complete scalar-slice signature. Independently
+// verify its machine representation against the ordinary object ABI note.
+fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->bool {
+    let count:u32=get_u32(object,length,at+8);
+    let result:u32=get_u32(object,length,at+4);
+    let mut cursor:usize=name+18;
+    let mut index:u32=0;
+    let mut has_slice:bool=false;
+    let mut mutable_count:u32=0;
+    let mut mutable_code:u32=0;
+    while cursor<length && length-cursor>=4 && index<=24 {
+        let high:u32=elf_slice_abi_hex(unsafe{*(object+cursor)});
+        let low:u32=elf_slice_abi_hex(unsafe{*(object+cursor+1)});
+        if high>=16 || low>=16 { return false; }
+        let code:u32=high*16+low;
+        let typ:u32=elf_slice_abi_machine_type(code);
+        if typ==0 { return false; }
+        let slice:bool=typ==TargetTypeTag::Pointer as u32;
+        if unsafe{*(object+cursor+2)}==95 {
+            if unsafe{*(object+cursor+3)}==0 { return false; }
+            if slice {
+                if code>=65 && (mutable_count!=1 || mutable_code!=code) { return false; }
+                return index<count && index+1==count && result==TargetTypeTag::Void as u32
+                    && get_u32(object,length,at+12+(index as usize)*4)==TargetTypeTag::Pointer as u32;
+            }
+            return has_slice && index==count && typ==result;
+        }
+        if index>=count || typ==TargetTypeTag::Void as u32
+            || get_u32(object,length,at+12+(index as usize)*4)!=typ { return false; }
+        if slice { has_slice=true; }
+        if code>=65 { mutable_count+=1; mutable_code=code; }
+        cursor+=2;
+        index+=1;
+    }
+    return false;
+}
+
+fn elf_integer_abi_signature(object: *const u8, length: usize, at: usize, name:usize) -> bool {
+    let prefix:*const u8="__sotlas_slice_v1_";
+    if name<length && length-name>=18 {
+        let mut position:usize=0;
+        while position<18 && unsafe{*(object+name+position)}==unsafe{*(prefix+position)} { position+=1; }
+        if position==18 { return elf_slice_abi_signature(object,length,at,name); }
+    }
     let result: u32 = get_u32(object,length,at+4);
     if result != 16 && (result == 0 || result > 11) { return false; }
     let count: u32 = get_u32(object,length,at+8);
@@ -7557,8 +7617,8 @@ pub fn elf_integer_abi_objects_compatible(
             let at: usize = note+28+(record as usize)*108;
             let symbol: usize = symbols+(get_u32(object,length,at) as usize)*24;
             if get_u16(object,length,symbol+6) == 0 {
-                if !elf_integer_abi_signature(object,length,at) { return false; }
                 let name: usize = strings+(get_u32(object,length,symbol) as usize);
+                if !elf_integer_abi_signature(object,length,at,name) { return false; }
                 let mut matches: u32 = 0;
                 let mut provider: u32 = 0;
                 while provider < count {
@@ -7579,7 +7639,8 @@ pub fn elf_integer_abi_objects_compatible(
                             && elf_names_equal(object,length,name,other,other_len,
                                 other_strings+(get_u32(other,other_len,sym) as usize)) {
                             matches = matches+1;
-                            if !elf_integer_abi_signature(other,other_len,item)
+                            let provider_name:usize=other_strings+(get_u32(other,other_len,sym) as usize);
+                            if !elf_integer_abi_signature(other,other_len,item,provider_name)
                                 || get_u32(object,length,at+4) != get_u32(other,other_len,item+4)
                                 || get_u32(object,length,at+8) != get_u32(other,other_len,item+8) {
                                 return false;
