@@ -98,6 +98,45 @@ class NativeModuleBuildTests(unittest.TestCase):
         self.assertIn(b':2:', result.stderr)
         self.assertEqual(self.output('pe').read_bytes(), b'previous image')
 
+    def test_separate_modules_return_a_pair_of_exclusive_slices(self):
+        layout = 'struct Pair { pub head:&mut [u32]; pub tail:&mut [u32]; pub tag:u32; }'
+        provider = self.source('aggregate slice provider', layout
+            + '@slice_abi pub fn split(data:&mut [u32],at:usize)->Pair {'
+            'let pair:Pair=Pair{head:data[..at],tail:data[at..],tag:7}; return pair; }')
+        caller = self.source('aggregate slice caller', layout
+            + '@slice_abi fn split(data:&mut [u32],at:usize)->Pair;'
+            'pub fn main_entry()->u32 { let mut data:[u32;2]=[7,8];'
+            '{ let pair:Pair=split(data,1);'
+            'if pair.tag!=7 { return 1; } pair.head[0]=20; pair.tail[0]=22; }'
+            'return data[0]+data[1]; }')
+        manifest = self.manifest('aggregate slice modules', [caller, provider])
+        for target in ('elf', 'pe', 'macho'):
+            with self.subTest(target=target):
+                self.build(target, manifest)
+                self.verify(target)
+
+    def test_separate_modules_reject_incompatible_slice_carrier_layout(self):
+        caller = self.source('shared aggregate caller',
+            'struct Report { pub view:&[u32]; pub code:u32; }'
+            '@slice_abi fn report(data:&[u32])->Report;'
+            'pub fn main_entry()->u32 { let data:[u32;1]=[42];'
+            'let result:Report=report(data); return result.view[0]; }')
+        for fields in ('pub view:&[u32]; pub code:u32;', 'pub code:u32; pub view:&[u32];'):
+            with self.subTest(fields=fields):
+                provider = self.source('shared aggregate provider',
+                    'struct Report { ' + fields + ' }'
+                    '@slice_abi pub fn report(data:&[u32])->Report {'
+                    'let result:Report=Report{view:data,code:7}; return result; }')
+                manifest = self.manifest('shared aggregate modules', [caller, provider])
+                for target in ('elf', 'pe', 'macho'):
+                    if fields.startswith('pub view'):
+                        self.build(target, manifest)
+                        self.verify(target)
+                    else:
+                        self.output(target).write_bytes(b'previous artifact')
+                        self.build(target, manifest, expected=9)
+                        self.assertEqual(self.output(target).read_bytes(), b'previous artifact')
+
     def test_separate_slice_contracts_preserve_mutable_return_origins(self):
         provider = self.source('slice provider',
             'struct ReadFrame { pub view:&[u32]; }'

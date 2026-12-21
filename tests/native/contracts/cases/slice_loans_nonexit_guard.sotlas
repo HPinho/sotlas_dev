@@ -1,0 +1,7 @@
+module slice_loans_nonexit_guard;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+fn split(data:&mut [u32],a:usize,b:usize,stop:bool)->void {
+    if a>b { if stop { return; } }
+    write(data[..a],data[b..]);
+}
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,9 @@
+module slice_resource_nested_copy;
+struct Handle { pub id:u32; }
+struct Group { pub member:Handle; }
+fn close(handle:sole Handle)->void {}
+pub fn main_entry()->u32 {
+    using close let group:sole Group=Group{member:Handle{id:42}};
+    close(group.member);
+    return 0;
+}

@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1518](https://github.com/HPinho/sotlas_dev/actions/runs/50692583128)
-passed for `fc228927c29bdbc8a506e7d4c29dd8b987272f1c`.
+[CI #1520](https://github.com/HPinho/sotlas_dev/actions/runs/50762085701)
+passed for `d6a8e1b45ddad7877a11290e4c80d8265a393631`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -84,8 +84,8 @@ python -m unittest discover -s tests -p test_sotlas_reality_gate.py
 | Mutable slice result origins | An internal function can return a verified reborrow of a compatible mutable slice input. The caller conservatively retains the compatible origins through result bindings and forwarded calls. Returns rooted in local arrays and read-only results derived from mutable inputs are rejected. |
 | POD record slices | Borrow arrays of pointer-free records, index them using the record layout, copy elements by value and return a view with proven backing storage. Mutable views can replace whole records. The compiler checks nominal element identity, including records with identical field layouts. |
 | Slice fields in records | A mutable carrier binding can narrow a field or switch to a view that lives through its remaining scope, including an earlier alias or a later plain array in the same block. The compiler retains all potential backing loans. A sole mutable field can switch allocations. Internal functions can return locally constructed records with shared views or disjoint mutable views derived from compatible inputs. Every possible replacement of a returned field must also outlive the call. |
-| Resource element views and cleanup | Use `&[sole T]` to read scalar fields of a pointer-free record in an owned array. When `using` names a consuming `fn(sole T)->void`, the native compiler reserves the array and calls the destructor for each element in reverse order as scope exits, including propagated errors. The compiler rejects whole-element copies or moves, mutation through the view and a second consumer of the reserved owner. |
-| Separate slice ABI | Functions annotated with `@slice_abi` can pass and return scalar slices and slices of pointer-free records across independently compiled units. The linker requires matching types, permissions and record layouts. A mutable return retains all compatible input loans until the result leaves scope. See [native module builds](native_module_builds.md#separate-slice-abi). |
+| Resource element views and cleanup | Use `&[sole T]` to read scalar fields of a pointer-free record in an owned array. A consuming `using` destructor can walk matching leaves in nested records and fixed arrays in reverse order. The compiler reserves the owner until scope exit, including propagated errors. Heap-backed vectors expose `native_vector_take_last` for an explicit deferred drain that removes an element and invalidates old views before the caller disposes of it. |
+| Separate slice ABI | `@slice_abi` can return a record of shared scalar slices or disjoint mutable scalar slices. It also carries ordinary scalar slices and slices of pointer-free records. The linker requires matching types, permissions and record layouts. Borrowed results keep their compatible inputs live. See [native module builds](native_module_builds.md#separate-slice-abi). |
 | Unit result variants | Use `?;` for fallible work without a success value, or propagate a unit error across results with different success payloads. See [the unit variant contract](native_error_composition.md#results-with-a-unit-variant). |
 | Native bit access | Read inclusive bit ranges and individual bits with [`.slit` and `.notch`, and reverse byte order with `.strand`](native_bit_access.md). |
 | Native probes | Check boolean invariants with [`probe`](native_probe.md). |
@@ -174,15 +174,18 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Mutable returns with one or more compatible sources, including forwarding through calls.
      - [x] Disjoint lexical loans through immutable aliases, composed literal ranges and conditional selections.
      - [x] Symbolic disjointness from guarded ordering of matching immutable expressions, including unsigned addition, subtraction and multiplication.
-     - [ ] General symbolic equivalence and alias proofs across arbitrary control flow.
+     - [x] Facts in both conditional branches and after an earlier guard that exits its block path.
+     - [ ] General alias dataflow through arbitrary joins, loop-carried state and calls.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
      - [x] Read-only and whole-element mutable slices of pointer-free records.
      - [x] Reassignment between live allocations and aliases, including lifetime checking for all replacements of returned fields.
      - [x] Internal record returns with shared fields or several disjoint mutable fields backed by compatible input slices.
      - [x] Versioned slice signatures, return origins and pointer-free record element layouts across separate modules.
+     - [x] Versioned layout and caller-owned return storage for records carrying shared or exclusive scalar slices across separate modules.
      - [x] Read-only resource element views and automatic per-element execution of a `using` destructor on normal scope exit and error propagation.
-     - [ ] Drop glue for nested ownership and dynamically sized owners, mixed shared and exclusive returned fields, and carrier returns across separate modules.
+     - [x] Destruction of matching resource leaves in nested records and fixed arrays, plus explicit draining of dynamic vector storage.
+     - [ ] Automatic typed destruction of dynamically allocated owners and returned records that mix shared and exclusive slice fields.
 
 ### Remaining priorities
 

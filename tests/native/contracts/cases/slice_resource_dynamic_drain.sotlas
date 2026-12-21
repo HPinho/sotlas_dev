@@ -1,0 +1,46 @@
+module slice_resource_dynamic_drain;
+import sotlas::runtime::heap::*;
+import sotlas::runtime::vector::*;
+static mut order:[u32;1]=0;
+
+fn drain(vector:*mut NativeVector)->void {
+    let mut element:[u8;1]=0;
+    let output:*mut u8=unsafe{element as *mut u8};
+    while native_vector_take_last(vector,output,1) {
+        unsafe { order[0]=order[0]*10+(element[0] as u32)-48; }
+    }
+    native_vector_close(vector);
+}
+
+fn run(heap:*mut NativeHeap)->u32 {
+    let mut owner:NativeVector=native_vector_empty();
+    let vector:*mut NativeVector=unsafe{(&mut owner) as *mut NativeVector};
+    if !native_vector_open(vector,heap,1,1) { return 1; }
+    defer drain(vector);
+    if !native_vector_append(vector,"123",3) { return 2; }
+    let view:NativeVectorView=native_vector_view(vector,0,3);
+    let storage:*mut u8=native_heap_address(owner.storage);
+    if native_vector_take_last(vector,storage,1) || !native_vector_view_current(view) { return 3; }
+    let mut value:[u8;1]=0;
+    let output:*mut u8=unsafe{value as *mut u8};
+    if native_vector_take_last(vector,output,0) || value[0]!=0 { return 4; }
+    if !native_vector_take_last(vector,output,1) || value[0]!=51 { return 5; }
+    if native_vector_view_current(view) || unsafe{*(storage+2)}!=0 { return 6; }
+    unsafe { order[0]=3; }
+    return 0;
+}
+
+pub fn main_entry()->u32 {
+    let mut bytes:[u8;128]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut words:[u64;32]=0;
+    let address:usize=unsafe{(words as *mut u64) as usize};
+    let slots:*mut NativeHeapSlot=unsafe{address as *mut NativeHeapSlot};
+    let mut heap:NativeHeap=native_heap_empty();
+    let handle:*mut NativeHeap=unsafe{(&mut heap) as *mut NativeHeap};
+    if !native_heap_open(handle,buffer,128,slots,8) { return 7; }
+    let status:u32=run(handle);
+    if status!=0 { return status; }
+    if unsafe{order[0]}!=321 || heap.used!=0 || !native_heap_close(handle) { return 8; }
+    return 0;
+}

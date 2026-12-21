@@ -205,4 +205,7 @@ Guarded ranges test symbolic ordering of arithmetic expressions and retain
 runtime bounds checks. Resource views exercise checked scalar reads and
 reverse, exactly-once per-element cleanup on return and error propagation.
 Negative cases reject invalid escapes, conflicting loans, resource copies
-and mutation through a read-only resource view. The suite has 449 contracts.
+and mutation through a read-only resource view. Nested cleanup checks reverse
+order and the dynamic drain checks invalidated views, cleared storage and
+heap release. Conditional proofs cover alternate and terminating branches.
+The suite has 455 contracts.

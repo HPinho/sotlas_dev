@@ -1,0 +1,13 @@
+module slice_resource_nested_cleanup;
+struct Handle { pub id:u32; }
+struct Batch { pub first:Handle; pub rest:[Handle;2]; }
+static mut order:[u32;1]=0;
+fn close(handle:sole Handle)->void { unsafe{order[0]=order[0]*10+handle.id;} }
+fn run()->void {
+    using close let batch:sole Batch=Batch{first:Handle{id:1},rest:[Handle{id:2},Handle{id:3}]};
+}
+pub fn main_entry()->u32 {
+    run();
+    if unsafe{order[0]}!=321 { return 1; }
+    return 0;
+}

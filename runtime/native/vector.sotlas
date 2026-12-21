@@ -126,6 +126,38 @@ pub fn native_vector_append(p:*mut NativeVector,source:*const u8,count:usize)->b
 pub fn native_vector_remove(p:*mut NativeVector,index:usize,count:usize)->bool {
     return native_vector_replace(p,index,count,null,0);
 }
+
+// The caller supplies storage for one element and disposes of it after
+// taking it. Removal invalidates old views and clears the vacated slot.
+pub fn native_vector_take_last(mut p:*mut NativeVector,destination:*mut u8,capacity:usize)->bool {
+    if !vector_mutable(p) || destination==null { return false; }
+    unsafe {
+        if p.length==0 || capacity<p.stride { return false; }
+        let address:usize=destination as usize;
+        let limit:usize=18446744073709551615;
+        if p.stride>limit-address { return false; }
+        let heap:*const NativeHeap=p.heap;
+        let storage:*mut u8=native_heap_address(p.storage);
+        if storage==null || vector_overlap(address,p.stride,storage as usize,p.capacity*p.stride)
+            || vector_overlap(address,p.stride,p as usize,span_of::<NativeVector>())
+            || vector_overlap(address,p.stride,heap as usize,span_of::<NativeHeap>())
+            || vector_overlap(address,p.stride,heap.slots as usize,(heap.count as usize)*span_of::<NativeHeapSlot>()) {
+            return false;
+        }
+        let last:usize=p.length-1;
+        let offset:usize=last*p.stride;
+        if !native_heap_read(p.storage,offset,destination,p.stride) { return false; }
+        let mut byte:usize=0;
+        while byte<p.stride {
+            *(storage+offset+byte)=0;
+            byte+=1;
+        }
+        p.length=last;
+        p.revision+=1;
+    }
+    return true;
+}
+
 pub fn native_vector_set(mut p:*mut NativeVector,index:usize,source:*const u8)->bool {
     if !vector_mutable(p) {return false;}
     unsafe{if index>=p.length || !native_heap_write(p.storage,index*p.stride,source,p.stride) {return false;}p.revision+=1;}return true;

@@ -7520,7 +7520,7 @@ fn elf_slice_abi_machine_type(code:u32)->u32 {
     if code==10 { return TargetTypeTag::I64 as u32; }
     if code==11 { return TargetTypeTag::Bool as u32; }
     if code==12 { return TargetTypeTag::Void as u32; }
-    if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 { return TargetTypeTag::Pointer as u32; }
+    if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 || code==161 || code==162 { return TargetTypeTag::Pointer as u32; }
     return 0;
 }
 
@@ -7531,7 +7531,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
     let result:u32=get_u32(object,length,at+4);
     let mut cursor:usize=name+18;
     let mut index:u32=0;
-    let mut has_slice:bool=false;
+    let mut view_count:u32=0;
     let mut mutable_count:u32=0;
     let mut mutable_slots:[usize;24]=0;
     let mut mutable_lengths:[usize;24]=0;
@@ -7546,7 +7546,8 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         let mutable:bool=(code>=65 && code<=76) || code==129;
         let slot:usize=cursor;
         cursor+=2;
-        if code==97 || code==129 {
+        let carrier:bool=code==161 || code==162;
+        if code==97 || code==129 || carrier {
             while cursor<length && cursor-name<4096 && elf_slice_abi_hex(unsafe{*(object+cursor)})<16 { cursor+=1; }
             let layout_length:usize=cursor-slot-2;
             if cursor>=length || layout_length==0 || (layout_length&1)!=0 || unsafe{*(object+cursor)}!=120 { return false; }
@@ -7557,6 +7558,8 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         if unsafe{*(object+cursor)}==95 {
             if length-cursor<2 || unsafe{*(object+cursor+1)}==0 { return false; }
             if slice {
+                if carrier && ((code==161 && mutable_count!=0)
+                    || (code==162 && (mutable_count==0 || mutable_count!=view_count))) { return false; }
                 if mutable {
                     let mut found:bool=false;
                     let mut candidate:u32=0;
@@ -7574,11 +7577,11 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
                 return index<count && index+1==count && result==TargetTypeTag::Void as u32
                     && get_u32(object,length,at+12+(index as usize)*4)==TargetTypeTag::Pointer as u32;
             }
-            return has_slice && index==count && typ==result;
+            return view_count!=0 && index==count && typ==result;
         }
-        if index>=count || typ==TargetTypeTag::Void as u32
+        if carrier || index>=count || typ==TargetTypeTag::Void as u32
             || get_u32(object,length,at+12+(index as usize)*4)!=typ { return false; }
-        if slice { has_slice=true; }
+        if slice { view_count+=1; }
         if mutable {
             if mutable_count>=24 { return false; }
             mutable_slots[mutable_count as usize]=slot;
