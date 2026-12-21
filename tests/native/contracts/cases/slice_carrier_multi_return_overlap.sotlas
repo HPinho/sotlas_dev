@@ -1,0 +1,7 @@
+module slice_carrier_multi_return_overlap;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u32]; }
+fn bad(data:&mut [u32])->Pair {
+    let halves:Pair=Pair{left:data[..3],right:data[2..]};
+    return halves;
+}
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,13 @@
+module slice_carrier_multi_input_parent;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u64]; }
+fn combine(first:&mut [u32],second:&mut [u64])->Pair {
+    let pair:Pair=Pair{left:first,right:second};
+    return pair;
+}
+pub fn main_entry()->u32 {
+    let mut first:[u32;1]=[7];
+    let mut second:[u64;1]=[13];
+    let pair:Pair=combine(first,second);
+    second[0]=42;
+    return pair.left[0];
+}

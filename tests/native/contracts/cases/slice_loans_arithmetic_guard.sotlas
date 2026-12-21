@@ -1,0 +1,13 @@
+module slice_loans_arithmetic_guard;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+fn split(data:&mut [u32],a:usize,b:usize)->void {
+    if a+1<=b-1 { write(data[..(a+1)],data[(b-1)..]); }
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    split(data,0,4);
+    if data[0]!=20 || data[3]!=22 { return 1; }
+    split(data,3,1);
+    if data[0]!=20 || data[3]!=22 || data[2]!=3 { return 2; }
+    return 0;
+}

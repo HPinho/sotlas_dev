@@ -1,0 +1,14 @@
+module slice_field_rebind_later_scope;
+struct Packet { pub view:&mut [u32]; }
+pub fn main_entry()->u32 {
+    let mut first:[u32;1]=[1];
+    {
+        let mut packet:Packet=Packet{view:first};
+        let mut second:[u32;1]=[2];
+        packet.view=second;
+        packet.view[0]=42;
+        if packet.view[0]!=42 { return 2; }
+    }
+    if first[0]!=1 { return 1; }
+    return 0;
+}

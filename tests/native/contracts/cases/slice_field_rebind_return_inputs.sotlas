@@ -1,0 +1,16 @@
+module slice_field_rebind_return_inputs;
+struct Packet { pub view:&[u32]; }
+fn choose(first:&[u32],second:&[u32],pick:bool)->Packet {
+    let other:&[u32]=second[1..];
+    let mut packet:Packet=Packet{view:first};
+    if pick { packet.view=other; }
+    return packet;
+}
+pub fn main_entry()->u32 {
+    let first:[u32;1]=[13];
+    let second:[u32;2]=[4,29];
+    let a:Packet=choose(first,second,true);
+    let b:Packet=choose(first,second,false);
+    if a.view[0]+b.view[0]!=42 { return 1; }
+    return 0;
+}

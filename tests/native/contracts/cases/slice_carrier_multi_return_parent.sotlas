@@ -1,0 +1,13 @@
+module slice_carrier_multi_return_parent;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u32]; }
+fn split(data:&mut [u32])->Pair {
+    let halves:Pair=Pair{left:data[..1],right:data[1..]};
+    return halves;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let halves:Pair=split(data);
+    let child:&mut [u32]=halves.right;
+    halves.right[0]=42;
+    return child[0];
+}

@@ -9530,6 +9530,59 @@ impl ScalarLowering {
         return true;
     }
 
+    pub fn cfg_destroy_array_elements(mut self:&mut Self,call:usize,count:usize)->bool {
+        let declaration:usize=self.cfg_call_declaration(call,0);
+        if declaration==0 { return false; }
+        let record:u32=self.function_parameter_struct_from_ast(declaration,0);
+        if !self.array_record_copyable(record,0) { return false; }
+        let stride:u32=self.struct_sizes[record as usize-1];
+        let expression:AstNode=unsafe{*(self.nodes+call)};
+        let callee:AstNode=unsafe{*(self.nodes+expression.first_child)};
+        let argument:AstNode=unsafe{*(self.nodes+callee.next_sibling)};
+        let local:usize=self.cfg_find_local(argument.str_offset,argument.str_len);
+        if local>=self.local_count || self.local_struct_ids[local]!=record
+            || self.local_array_counts[local] as usize!=count { return false; }
+        let array:u32=self.local_value_ids[local];
+        let copy:u32=self.allocate_struct(record,call);
+        let cursor:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        if copy==0 || cursor==0 || !self.append_instruction(TargetOpcode::AllocStack,cursor,
+            TargetTypeTag::Pointer,0,0,call) { return false; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=8;}
+        let word:TargetTypeTag=TargetTypeTag::U64;
+        let start:u32=self.byte_view_count(count,call);
+        let zero:u32=self.byte_view_count(0,call);
+        let one:u32=self.byte_view_count(1,call);
+        if start==0 || zero==0 || one==0 || !self.cfg_store(cursor,start,word,call) { return false; }
+        let heading:u32=self.cfg_reserve_block();
+        let body:u32=self.cfg_reserve_block();
+        let done:u32=self.cfg_reserve_block();
+        if heading==0 || body==0 || done==0 || !self.cfg_jump(heading,call) { return false; }
+        self.cfg_begin(heading);
+        let remaining:u32=self.cfg_payload_load(cursor,word,call);
+        if remaining==0 || !self.query_branch(zero,remaining,88,body,done,call) { return false; }
+        self.cfg_begin(body);
+        let position:u32=self.lower_arithmetic_values(81,word,remaining,one,call);
+        let address:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        let offset:u32=self.operand_count as u32;
+        if position==0 || address==0 || !self.append_operand(array) || !self.append_operand(position)
+            || !self.append_instruction(TargetOpcode::PtrOffset,address,TargetTypeTag::Pointer,offset,2,call) { return false; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=stride as u64;}
+        if !self.cfg_copy_fields(copy,address,record,0,0,call,0) { return false; }
+        let capabilities:u64=self.call_capability_profile(declaration,1);
+        let operand:u32=self.operand_count as u32;
+        if capabilities==18446744073709551615 || !self.append_operand(copy)
+            || !self.append_instruction(TargetOpcode::Call,TARGET_VALUE_NONE,TargetTypeTag::Void,operand,1,call) { return false; }
+        let index:usize=self.instruction_count-1;
+        unsafe{
+            (*(self.instructions+index)).symbol=TargetSourceSlice{offset:callee.str_offset,length:callee.str_len};
+            (*(self.instructions+index)).flags=TARGET_CALL_CAPABILITIES_TYPED;
+            (*(self.instructions+index)).immediate_bits=capabilities;
+        }
+        if !self.cfg_store(cursor,position,word,call) || !self.cfg_jump(heading,call) { return false; }
+        self.cfg_begin(done);
+        return true;
+    }
+
     pub fn cfg_emit_defers(mut self: &mut Self, base: usize,
         first_parameter: usize, parameter_count: usize, depth: usize) -> bool {
         if base > self.defer_count || self.defer_count > 128 || depth >= 64 { return false; }
@@ -9555,7 +9608,11 @@ impl ScalarLowering {
             self.local_count = self.defer_locals[cursor];
             let node: AstNode = unsafe { *(self.nodes + payload) };
             let mut valid: bool = false;
-            if node.kind==AstKind::Block && node.int_value==3 {
+            let sem:Sema=Sema::new();
+            let elements:usize=sem.element_cleanup_count(self.nodes,self.node_count,payload,self.source,self.source_len);
+            if elements!=0 {
+                valid=self.cfg_destroy_array_elements(payload,elements);
+            } else if node.kind==AstKind::Block && node.int_value==3 {
                 valid=self.cfg_parallel_assignment(payload,first_parameter,parameter_count);
             } else if node.kind == AstKind::Block || node.kind == AstKind::UnsafeBlock {
                 let mut block_index: usize = payload;

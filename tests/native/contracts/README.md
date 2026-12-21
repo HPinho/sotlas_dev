@@ -201,7 +201,8 @@ possible origins and nominal record replacement. Slice field contracts cover
 reads, writes, forwarding, disjoint sibling fields and lexical reborrowing.
 Additional cases cover rebinding to a second allocation, preserving earlier
 read-only snapshots and returning records with shared or exclusive views.
-Guarded ranges test symbolic ordering and retain runtime bounds checks.
-Resource views exercise checked scalar reads and exactly-once owner cleanup.
+Guarded ranges test symbolic ordering of arithmetic expressions and retain
+runtime bounds checks. Resource views exercise checked scalar reads and
+reverse, exactly-once per-element cleanup on return and error propagation.
 Negative cases reject invalid escapes, conflicting loans, resource copies
-and mutation through a read-only resource view. The suite has 435 contracts.
+and mutation through a read-only resource view. The suite has 449 contracts.

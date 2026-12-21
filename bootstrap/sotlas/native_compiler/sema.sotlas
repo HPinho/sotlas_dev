@@ -1191,8 +1191,8 @@ impl Sema {
     }
 
     // An internal result can own its descriptors. Shared fields may
-    // borrow shared inputs or literal storage. A result with a mutable
-    // field has exactly one slice input and one slice field of that type.
+    // borrow shared inputs or literal storage. Mutable fields borrow from
+    // compatible exclusive inputs. Construction proves disjointness.
     pub fn slice_carrier_result(self:&Self,nodes:*const AstNode,count:usize,function:usize,
         source:*const u8,length:usize)->usize {
         if function==0 || function>=count { return 0; }
@@ -1202,12 +1202,12 @@ impl Sema {
             || self.source_slice_equals(source,length,declaration.str_offset,declaration.str_len,"main_entry",10) { return 0; }
         let mut child:usize=declaration.first_child;
         let mut input_views:usize=0;
-        let mut exclusive_input:usize=0;
+        let mut exclusive_inputs:usize=0;
         while child!=0 && child<count {
             let node:AstNode=unsafe{*(nodes+child)};
             if node.kind==AstKind::ParamDecl {
                 if self.byte_view_type(nodes,count,node.first_child,source,length) { input_views+=1; }
-                if self.slice_type_mutable(nodes,count,node.first_child,source,length) { exclusive_input=node.first_child; }
+                if self.slice_type_mutable(nodes,count,node.first_child,source,length) { exclusive_inputs+=1; }
             } else if node.kind==AstKind::TypeRef {
                 if node.int_value!=0 || node.next_sibling==0 || node.next_sibling>=count
                     || unsafe{(*(nodes+node.next_sibling)).kind}!=AstKind::Block { return 0; }
@@ -1215,21 +1215,23 @@ impl Sema {
                 if !self.record_has_slice_fields(nodes,count,record,source,length) { return 0; }
                 let mut field:usize=unsafe{(*(nodes+record)).first_child};
                 let mut result_views:usize=0;
-                let mut exclusive_field:usize=0;
+                let mut exclusive_fields:usize=0;
                 while field!=0 && field<count {
                     let member:AstNode=unsafe{*(nodes+field)};
                     let typ:usize=member.first_child;
                     if self.borrowed_slice_field(nodes,count,typ,source,length) {
                         result_views+=1;
-                        if self.slice_type_mutable(nodes,count,typ,source,length) { exclusive_field=typ; }
+                        if self.slice_type_mutable(nodes,count,typ,source,length) {
+                            if self.mutable_slice_result_parameter(nodes,count,function,typ,source,length)==0 { return 0; }
+                            exclusive_fields+=1;
+                        }
                     } else if !self.ownership_pod_type(nodes,count,typ,source,length,0)
                         || unsafe{(*(nodes+typ)).int_value}!=0 { return 0; }
                     field=member.next_sibling;
                 }
                 if field!=0 { return 0; }
-                if exclusive_field==0 { if exclusive_input==0 { return child; } return 0; }
-                if result_views==1 && input_views==1 && self.mutable_slice_origin_type(nodes,count,exclusive_input,
-                    exclusive_field,source,length) { return child; }
+                if exclusive_fields==0 { if exclusive_inputs==0 { return child; } return 0; }
+                if result_views==exclusive_fields && input_views==exclusive_inputs { return child; }
                 return 0;
             } else { return 0; }
             child=node.next_sibling;
@@ -1237,21 +1239,11 @@ impl Sema {
         return 0;
     }
 
-    pub fn carrier_mutable_argument(self:&Self,nodes:*const AstNode,count:usize,call:usize,
-        source:*const u8,length:usize)->usize {
+    pub fn carrier_mutable_argument(self:&Self,nodes:*const AstNode,count:usize,call:usize,after:usize,
+        result:usize,source:*const u8,length:usize)->usize {
         let function:usize=self.slice_call_function(nodes,count,call,source,length);
         if self.slice_carrier_result(nodes,count,function,source,length)==0 { return 0; }
-        let mut parameter:usize=unsafe{(*(nodes+function)).first_child};
-        let callee:usize=unsafe{(*(nodes+call)).first_child};
-        let mut argument:usize=unsafe{(*(nodes+callee)).next_sibling};
-        while parameter!=0 && parameter<count && argument!=0 && argument<count {
-            let node:AstNode=unsafe{*(nodes+parameter)};
-            if node.kind!=AstKind::ParamDecl { return 0; }
-            if self.slice_type_mutable(nodes,count,node.first_child,source,length) { return argument; }
-            parameter=node.next_sibling;
-            argument=unsafe{(*(nodes+argument)).next_sibling};
-        }
-        return 0;
+        return self.next_mutable_argument(nodes,count,function,call,after,result,source,length);
     }
 
     pub fn slice_carrier_call(self:&Self,nodes:*const AstNode,count:usize,binding:usize,
@@ -1346,8 +1338,8 @@ impl Sema {
         return 0;
     }
 
-    // Rebinding can target an earlier direct allocation or slice
-    // parameter. The carrier conservatively retains all potential loans.
+    // A replacement must live for the carrier's whole remaining scope.
+    // The carrier conservatively retains every potential loan.
     pub fn slice_cross_rebind_source(self:&Self,nodes:*const AstNode,count:usize,stmt:AstNode,field:usize,
         source:*const u8,length:usize)->usize {
         if stmt.kind!=AstKind::AssignStmt || stmt.int_value!=0 || field==0
@@ -1362,11 +1354,15 @@ impl Sema {
         let base:usize=self.slice_rebind_base(nodes,count,destination.next_sibling);
         if base==0 || unsafe{(*(nodes+base)).kind}!=AstKind::ExprIdent { return 0; }
         let storage:usize=self.find_visible_binding(nodes,count,base,source,length);
-        if storage==0 || storage>=carrier { return 0; }
+        if storage==0 || storage==carrier || storage>=count { return 0; }
         let binding:AstNode=unsafe{*(nodes+storage)};
-        if self.byte_view_array(nodes,count,base,source,length)==0
-            && (binding.kind!=AstKind::ParamDecl
-                || self.byte_view_binding(nodes,count,base,source,length)==0) { return 0; }
+        let array:usize=self.byte_view_array(nodes,count,base,source,length);
+        if array==0 && self.byte_view_binding(nodes,count,base,source,length)==0 { return 0; }
+        if storage>carrier {
+            let storage_type:usize=self.binding_type_ref(nodes,count,storage);
+            if array==0 || storage_type==0 || unsafe{(*(nodes+storage_type)).int_value}!=0
+                || binding.parent!=unsafe{(*(nodes+carrier)).parent} { return 0; }
+        }
         if self.slice_source_element(nodes,count,destination.next_sibling,source,length,0)
             !=self.slice_scalar_type(nodes,count,typ,source,length,false)
             || !self.slice_access_matches(nodes,count,typ,destination.next_sibling,source,length) { return 0; }
@@ -1395,6 +1391,21 @@ impl Sema {
             index+=1;
         }
         return 0;
+    }
+
+    pub fn slice_field_return_origins(self:&Self,nodes:*const AstNode,count:usize,field:usize,result:usize,
+        source:*const u8,length:usize,depth:usize)->bool {
+        if depth>=64 { return false; }
+        let mut index:usize=self.next_slice_cross_rebind(nodes,count,field,0,source,length);
+        while index!=0 {
+            let statement:AstNode=unsafe{*(nodes+index)};
+            let replacement:usize=self.slice_cross_rebind_source(nodes,count,statement,field,source,length);
+            if result!=0 {
+                if !self.mutable_slice_can_return(nodes,count,replacement,result,source,length,depth+1) { return false; }
+            } else if !self.slice_can_return(nodes,count,replacement,source,length,depth+1) { return false; }
+            index=self.next_slice_cross_rebind(nodes,count,field,index,source,length);
+        }
+        return true;
     }
 
     pub fn slice_resource_spelling(self:&Self,typ:AstNode,source:*const u8,length:usize)->usize {
@@ -1656,8 +1667,7 @@ impl Sema {
         return binding;
     }
 
-    pub fn slice_named_endpoint(self:&Self,nodes:*const AstNode,count:usize,index:usize,
-        source:*const u8,length:usize,upper:bool)->usize {
+    pub fn slice_endpoint_expression(self:&Self,nodes:*const AstNode,count:usize,index:usize,upper:bool)->usize {
         if index==0 || index>=count { return 0; }
         let slice:AstNode=unsafe{*(nodes+index)};
         if slice.kind!=AstKind::ExprByteSlice || slice.first_child==0 || slice.first_child>=count { return 0; }
@@ -1671,13 +1681,8 @@ impl Sema {
                 endpoint=unsafe{(*(nodes+endpoint)).next_sibling};
             }
         } else if (slice.int_value&1)==0 { return 0; }
-        if endpoint==0 || endpoint>=count || unsafe{(*(nodes+endpoint)).kind}!=AstKind::ExprIdent { return 0; }
-        let binding:usize=self.find_visible_binding(nodes,count,endpoint,source,length);
-        if binding==0 || binding>=count { return 0; }
-        let declaration:AstNode=unsafe{*(nodes+binding)};
-        if declaration.int_value!=0 || (declaration.kind!=AstKind::LetStmt
-            && declaration.kind!=AstKind::ParamDecl) { return 0; }
-        return binding;
+        if endpoint>=count { return 0; }
+        return endpoint;
     }
 
     pub fn mutable_slice_expression(self:&Self,nodes:*const AstNode,count:usize,index:usize,
@@ -2019,14 +2024,20 @@ impl Sema {
         let function:usize=self.slice_call_function(nodes,count,index,source,length);
         let typ:usize=self.slice_function_result(nodes,count,function,source,length);
         if !self.slice_type_mutable(nodes,count,typ,source,length) { return 0; }
+        return self.next_mutable_argument(nodes,count,function,index,after,typ,source,length);
+    }
+
+    pub fn next_mutable_argument(self:&Self,nodes:*const AstNode,count:usize,function:usize,
+        call:usize,after:usize,result:usize,source:*const u8,length:usize)->usize {
         let mut param:usize=unsafe{(*(nodes+function)).first_child};
-        let callee:usize=unsafe{(*(nodes+index)).first_child};
+        let callee:usize=unsafe{(*(nodes+call)).first_child};
         let mut argument:usize=unsafe{(*(nodes+callee)).next_sibling};
         let mut ready:bool=after==0;
         while param!=0 && param<count && argument!=0 && argument<count {
             let declaration:AstNode=unsafe{*(nodes+param)};
             if declaration.kind!=AstKind::ParamDecl { return 0; }
-            if ready && self.mutable_slice_origin_type(nodes,count,declaration.first_child,typ,source,length) {
+            if ready && self.slice_type_mutable(nodes,count,declaration.first_child,source,length)
+                && (result==0 || self.mutable_slice_origin_type(nodes,count,declaration.first_child,result,source,length)) {
                 return argument;
             }
             if argument==after { ready=true; }
@@ -2090,10 +2101,16 @@ impl Sema {
         }
         if expression.kind==AstKind::ExprFieldAccess {
             let field:usize=self.slice_field_initializer(nodes,count,index,source,length);
-            if self.next_slice_cross_rebind(nodes,count,field,0,source,length)!=0 { return false; }
+            if !self.slice_field_return_origins(nodes,count,field,result,source,length,depth+1) { return false; }
             let origin:usize=self.slice_field_origin(nodes,count,index,source,length);
-            let supplied:usize=self.carrier_mutable_argument(nodes,count,origin,source,length);
-            if supplied!=0 { return self.mutable_slice_can_return(nodes,count,supplied,result,source,length,depth+1); }
+            let mut supplied:usize=self.carrier_mutable_argument(nodes,count,origin,0,result,source,length);
+            if supplied!=0 {
+                while supplied!=0 {
+                    if !self.mutable_slice_can_return(nodes,count,supplied,result,source,length,depth+1) { return false; }
+                    supplied=self.carrier_mutable_argument(nodes,count,origin,supplied,result,source,length);
+                }
+                return true;
+            }
         }
         let place:usize=self.slice_place_binding(nodes,count,index,source,length);
         if place==0 { return false; }
@@ -2118,7 +2135,7 @@ impl Sema {
         let value:AstNode=unsafe{*(nodes+index)};
         if value.kind==AstKind::ExprFieldAccess {
             let field:usize=self.slice_field_initializer(nodes,count,index,source,length);
-            return self.next_slice_cross_rebind(nodes,count,field,0,source,length)==0
+            return self.slice_field_return_origins(nodes,count,field,0,source,length,depth+1)
                 && self.slice_can_return(nodes,count,self.slice_field_origin(nodes,count,index,source,length),
                     source,length,depth+1);
         }
@@ -5471,6 +5488,46 @@ impl Sema {
         return self.indexed_element_matches(source,length,found,element);
     }
 
+    // A parser-generated using call can name an element's consuming cleanup
+    // instead of a cleanup that accepts the whole array.
+    pub fn element_cleanup_count(self:&Self,nodes:*const AstNode,count:usize,call:usize,
+        source:*const u8,length:usize)->usize {
+        if call==0 || call>=count { return 0; }
+        let expression:AstNode=unsafe{*(nodes+call)};
+        if expression.kind!=AstKind::ExprCall || expression.parent==0 || expression.parent>=count
+            || expression.first_child==0 || expression.first_child>=count { return 0; }
+        let context:AstNode=unsafe{*(nodes+expression.parent)};
+        if context.kind!=AstKind::DeferStmt || context.int_value!=1 { return 0; }
+        let callee:AstNode=unsafe{*(nodes+expression.first_child)};
+        if callee.kind!=AstKind::ExprIdent || callee.next_sibling==0 || callee.next_sibling>=count { return 0; }
+        let argument:AstNode=unsafe{*(nodes+callee.next_sibling)};
+        if argument.kind!=AstKind::ExprIdent || argument.next_sibling!=0 { return 0; }
+        let binding:usize=self.find_visible_binding(nodes,count,callee.next_sibling,source,length);
+        let array:usize=self.binding_type_ref(nodes,count,binding);
+        let element:u32=self.slice_scalar_type(nodes,count,array,source,length,true);
+        if element<2147483648 { return 0; }
+        let function:usize=self.ownership_called_function(nodes,count,call,source,length);
+        if function==0 || function>=count { return 0; }
+        let declaration:AstNode=unsafe{*(nodes+function)};
+        if declaration.kind!=AstKind::FnDecl || declaration.int_value!=0
+            || declaration.first_child==0 || declaration.first_child>=count { return 0; }
+        let parameter:AstNode=unsafe{*(nodes+declaration.first_child)};
+        if parameter.kind!=AstKind::ParamDecl || parameter.first_child==0 || parameter.first_child>=count
+            || parameter.next_sibling==0 || parameter.next_sibling>=count { return 0; }
+        let typ:AstNode=unsafe{*(nodes+parameter.first_child)};
+        let result:AstNode=unsafe{*(nodes+parameter.next_sibling)};
+        if typ.int_value!=1 || result.kind!=AstKind::TypeRef || result.int_value!=0
+            || !self.source_slice_equals(source,length,result.str_offset,result.str_len,"void",4)
+            || result.next_sibling==0 || result.next_sibling>=count
+            || unsafe{(*(nodes+result.next_sibling)).kind}!=AstKind::Block { return 0; }
+        let record:usize=(element as usize)-2147483648-16;
+        if record==0 || record>=count
+            || self.find_enclosing_module(nodes,count,function)!=self.find_enclosing_module(nodes,count,record)
+            || !self.same_source_text(source,length,typ,unsafe{*(nodes+record)}) { return 0; }
+        let declared_array:AstNode=unsafe{*(nodes+array)};
+        return native_array_count_context(nodes,count,source,length,declared_array.str_offset,declared_array.str_len);
+    }
+
     pub fn check_call_argument_types(
         mut self: &mut Self,
         nodes: *const AstNode,
@@ -5488,6 +5545,7 @@ impl Sema {
             || call.first_child >= node_count {
             return true;
         }
+        if self.element_cleanup_count(nodes,node_count,call_index,source,source_len)!=0 { return true; }
         let callee: AstNode = unsafe { *(nodes + call.first_child) };
         if callee.kind != AstKind::ExprIdent && callee.kind != AstKind::ExprFieldAccess {
             return true;
@@ -5669,12 +5727,13 @@ impl Sema {
                 let member:AstNode=unsafe{*(nodes+field)};
                 let typ:usize=self.slice_field_init_type(nodes,node_count,field,source,source_len);
                 if typ!=0 {
-                    if self.next_slice_cross_rebind(nodes,node_count,field,0,source,source_len)!=0 { return self.reject_node(member); }
                     if self.slice_type_mutable(nodes,node_count,typ,source,source_len) {
-                        if !self.mutable_slice_can_return(nodes,node_count,member.first_child,typ,source,source_len,0) {
+                        if !self.slice_field_return_origins(nodes,node_count,field,typ,source,source_len,0)
+                            || !self.mutable_slice_can_return(nodes,node_count,member.first_child,typ,source,source_len,0) {
                             return self.reject_node(member);
                         }
-                    } else if !self.slice_can_return(nodes,node_count,member.first_child,source,source_len,0) {
+                    } else if !self.slice_field_return_origins(nodes,node_count,field,0,source,source_len,0)
+                        || !self.slice_can_return(nodes,node_count,member.first_child,source,source_len,0) {
                         return self.reject_node(member);
                     }
                 }
@@ -6729,9 +6788,12 @@ impl NativeOwnershipCheck {
             let node:AstNode=unsafe{*(self.nodes+live)};
             if self.has_slice_fields {
                 let call:usize=sem.slice_carrier_call(self.nodes,self.node_count,live,self.source,self.source_len);
-                let argument:usize=sem.carrier_mutable_argument(self.nodes,self.node_count,call,self.source,self.source_len);
-                if argument!=0 && sem.slice_has_parent(self.nodes,self.node_count,argument,binding,self.source,self.source_len,0)
-                    && !self.slice_intervals_disjoint(argument,requested) { return true; }
+                let mut argument:usize=sem.carrier_mutable_argument(self.nodes,self.node_count,call,0,0,self.source,self.source_len);
+                while argument!=0 {
+                    if sem.slice_has_parent(self.nodes,self.node_count,argument,binding,self.source,self.source_len,0)
+                        && !self.slice_intervals_disjoint(argument,requested) { return true; }
+                    argument=sem.carrier_mutable_argument(self.nodes,self.node_count,call,argument,0,self.source,self.source_len);
+                }
                 let wrapper:usize=sem.slice_carrier_literal(self.nodes,self.node_count,live,self.source,self.source_len);
                 if wrapper!=0 {
                     let mut field:usize=unsafe{(*(self.nodes+wrapper)).first_child};
@@ -6772,7 +6834,7 @@ impl NativeOwnershipCheck {
             let mut shared:[u8;256]=0;
             if self.has_slice_fields {
                 let call:usize=sem.slice_carrier_call(self.nodes,self.node_count,binding,self.source,self.source_len);
-                if call!=0 && sem.carrier_mutable_argument(self.nodes,self.node_count,call,self.source,self.source_len)==0
+                if call!=0 && sem.carrier_mutable_argument(self.nodes,self.node_count,call,0,0,self.source,self.source_len)==0
                     && !self.collect_slice_roots(call,unsafe{shared as *mut u8},0) { return false; }
                 let wrapper:usize=sem.slice_carrier_literal(self.nodes,self.node_count,binding,self.source,self.source_len);
                 if wrapper!=0 {
@@ -6854,6 +6916,7 @@ impl NativeOwnershipCheck {
             return self.slice_range_pair_disjoint(second,first,depth+1,budget);
         }
         let sem:Sema=Sema::new();
+        if self.returned_slice_fields_disjoint(first,second) { return true; }
         let mut left_begin:u64=0;
         let mut left_end:u64=0;
         let mut right_begin:u64=0;
@@ -6875,12 +6938,26 @@ impl NativeOwnershipCheck {
         }
         // A single immutable pivot can partition an array at run time. The
         // checked endpoints still have to be valid on each evaluated path.
-        let left_upper:usize=sem.slice_named_endpoint(self.nodes,self.node_count,first,self.source,self.source_len,true);
-        let right_lower:usize=sem.slice_named_endpoint(self.nodes,self.node_count,second,self.source,self.source_len,false);
+        let left_upper:usize=sem.slice_endpoint_expression(self.nodes,self.node_count,first,true);
+        let right_lower:usize=sem.slice_endpoint_expression(self.nodes,self.node_count,second,false);
         if self.slice_guard_orders(first,second,left_upper,right_lower) { return true; }
-        let right_upper:usize=sem.slice_named_endpoint(self.nodes,self.node_count,second,self.source,self.source_len,true);
-        let left_lower:usize=sem.slice_named_endpoint(self.nodes,self.node_count,first,self.source,self.source_len,false);
+        let right_upper:usize=sem.slice_endpoint_expression(self.nodes,self.node_count,second,true);
+        let left_lower:usize=sem.slice_endpoint_expression(self.nodes,self.node_count,first,false);
         return self.slice_guard_orders(first,second,right_upper,left_lower);
+    }
+
+    pub fn returned_slice_fields_disjoint(self:&Self,first:usize,second:usize)->bool {
+        let sem:Sema=Sema::new();
+        let left:usize=sem.slice_rebind_base(self.nodes,self.node_count,first);
+        let right:usize=sem.slice_rebind_base(self.nodes,self.node_count,second);
+        if left==0 || right==0 { return false; }
+        let a:AstNode=unsafe{*(self.nodes+left)};
+        let b:AstNode=unsafe{*(self.nodes+right)};
+        if a.kind!=AstKind::ExprFieldAccess || b.kind!=AstKind::ExprFieldAccess
+            || sem.same_declaration_name(self.source,self.source_len,a,b) { return false; }
+        let binding:usize=sem.slice_place_binding(self.nodes,self.node_count,left,self.source,self.source_len);
+        return binding!=0 && binding==sem.slice_place_binding(self.nodes,self.node_count,right,self.source,self.source_len)
+            && sem.slice_carrier_call(self.nodes,self.node_count,binding,self.source,self.source_len)!=0;
     }
 
     // A checked comparison of immutable endpoint bindings holds wherever
@@ -6888,7 +6965,8 @@ impl NativeOwnershipCheck {
     // mutable endpoint or false branch supplies no ordering evidence.
     pub fn slice_guard_orders(self:&Self,first:usize,second:usize,low:usize,high:usize)->bool {
         if low==0 || high==0 { return false; }
-        if low==high { return true; }
+        if self.slice_bound_matches(low,high,0) { return true; }
+        if !self.slice_word_bound(low) || !self.slice_word_bound(high) { return false; }
         let mut child:usize=first;
         let mut depth:usize=0;
         while child!=0 && child<self.node_count && depth<64 {
@@ -6929,13 +7007,52 @@ impl NativeOwnershipCheck {
             return self.slice_condition_orders(left,low,high,depth+1)
                 || self.slice_condition_orders(right,low,high,depth+1);
         }
-        if unsafe{(*(self.nodes+left)).kind}!=AstKind::ExprIdent
-            || unsafe{(*(self.nodes+right)).kind}!=AstKind::ExprIdent { return false; }
+        if condition.int_value==86 || condition.int_value==88 || condition.int_value==89 {
+            if self.slice_bound_matches(left,low,0) && self.slice_bound_matches(right,high,0) { return true; }
+        }
+        return (condition.int_value==86 || condition.int_value==90 || condition.int_value==91)
+            && self.slice_bound_matches(left,high,0) && self.slice_bound_matches(right,low,0);
+    }
+
+    pub fn slice_word_bound(self:&Self,index:usize)->bool {
         let sem:Sema=Sema::new();
-        let a:usize=sem.find_visible_binding(self.nodes,self.node_count,left,self.source,self.source_len);
-        let b:usize=sem.find_visible_binding(self.nodes,self.node_count,right,self.source,self.source_len);
-        if a==low && b==high { return condition.int_value==86 || condition.int_value==88 || condition.int_value==89; }
-        return a==high && b==low && (condition.int_value==86 || condition.int_value==90 || condition.int_value==91);
+        let typ:usize=sem.infer_expression_type_ref(self.nodes,self.node_count,index,self.source,self.source_len);
+        if typ==0 || typ>=self.node_count { return false; }
+        let node:AstNode=unsafe{*(self.nodes+typ)};
+        return sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"usize",5)
+            || sem.source_slice_equals(self.source,self.source_len,node.str_offset,node.str_len,"u64",3);
+    }
+
+    // Compare actual endpoint expressions. No inequality is inferred from
+    // arithmetic alone, since computation may wrap before bounds checking.
+    pub fn slice_bound_matches(self:&Self,first:usize,second:usize,depth:usize)->bool {
+        if first==0 || second==0 || first>=self.node_count || second>=self.node_count || depth>=16 { return false; }
+        let a:AstNode=unsafe{*(self.nodes+first)};
+        let b:AstNode=unsafe{*(self.nodes+second)};
+        if a.kind!=b.kind { return false; }
+        let sem:Sema=Sema::new();
+        if a.kind==AstKind::ExprIdent {
+            let left:usize=sem.find_visible_binding(self.nodes,self.node_count,first,self.source,self.source_len);
+            if left==0 || left!=sem.find_visible_binding(self.nodes,self.node_count,second,self.source,self.source_len) { return false; }
+            let binding:AstNode=unsafe{*(self.nodes+left)};
+            return binding.int_value==0 && (binding.kind==AstKind::LetStmt || binding.kind==AstKind::ParamDecl)
+                && (depth==0 || self.slice_word_bound(first));
+        }
+        if a.kind==AstKind::ExprLiteral {
+            let mut left:u64=0;
+            let mut right:u64=0;
+            return sem.slice_literal_bound(self.nodes,self.node_count,first,self.source,self.source_len,
+                unsafe{(&mut left) as *mut u64}) && sem.slice_literal_bound(self.nodes,self.node_count,second,
+                self.source,self.source_len,unsafe{(&mut right) as *mut u64}) && left==right;
+        }
+        if a.kind!=AstKind::ExprBinary || a.int_value!=b.int_value
+            || (a.int_value!=80 && a.int_value!=81 && a.int_value!=82)
+            || a.first_child==0 || b.first_child==0 || a.first_child>=self.node_count || b.first_child>=self.node_count
+            || (depth==0 && (!self.slice_word_bound(first) || !self.slice_word_bound(second))) { return false; }
+        let tail_a:usize=unsafe{(*(self.nodes+a.first_child)).next_sibling};
+        let tail_b:usize=unsafe{(*(self.nodes+b.first_child)).next_sibling};
+        return self.slice_bound_matches(a.first_child,b.first_child,depth+1)
+            && self.slice_bound_matches(tail_a,tail_b,depth+1);
     }
 
     pub fn slice_argument_ranges_clear(self:&Self,argument:usize,root:usize,mutable_loan:bool,
@@ -7001,7 +7118,7 @@ impl NativeOwnershipCheck {
         let node: AstNode = unsafe { *(self.nodes + index) };
         if node.kind == AstKind::ExprIdent {
             let owner: usize = self.slot(index);
-            if owner < self.count && self.domains[owner] != 0 { self.deferred[owner] = 1; }
+            if owner < self.count && self.domains[owner] != 0 && self.deferred[owner]==0 { self.deferred[owner] = 1; }
         }
         let mut child: usize = node.first_child;
         // Patterns declare arm-local values; they do not capture outer owners.
@@ -7310,7 +7427,17 @@ impl NativeOwnershipCheck {
         }
         if node.kind == AstKind::ExprIdent {
             let index: usize = self.slot(node_index);
-            if index<self.count && self.exclusive_child_live(self.bindings[index],node_index) { return self.fail(node_index); }
+            if index<self.count && self.exclusive_child_live(self.bindings[index],node_index) {
+                let sem:Sema=Sema::new();
+                if !self.has_slice_fields || node.parent==0 || node.parent>=self.node_count
+                    || unsafe{(*(self.nodes+node.parent)).kind}!=AstKind::ExprFieldAccess
+                    || unsafe{(*(self.nodes+node.parent)).first_child}!=node_index
+                    || sem.slice_carrier_call(self.nodes,self.node_count,self.bindings[index],self.source,self.source_len)==0 {
+                    return self.fail(node_index);
+                }
+                // The projected place is checked above the receiver. A loan
+                // of one returned field must not suspend its disjoint siblings.
+            }
             if index < self.count && self.domains[index] != 0 {
                 if self.states[index] != 1 { return self.fail_reason(node_index,2); }
                 if take {
@@ -7321,6 +7448,15 @@ impl NativeOwnershipCheck {
                 }
             }
             return true;
+        }
+        if node.kind==AstKind::ExprIndex {
+            let owner:usize=self.slot(node.first_child);
+            if owner<self.count && self.deferred[owner]==2 {
+                let sem:Sema=Sema::new();
+                if !sem.resource_slice_projection(self.nodes,self.node_count,node_index,self.source,self.source_len) {
+                    return self.fail_reason(node_index,5);
+                }
+            }
         }
         if node.kind == AstKind::ExprUnary && node.int_value == 92 {
             if self.contains_owner(node.first_child, depth + 1) { return self.fail_reason(node_index,4); }
@@ -7380,6 +7516,10 @@ impl NativeOwnershipCheck {
                 if self.checking_cleanup && consumes && self.expression_domain(argument) != 0
                     && !self.deferred_void_cleanup(node_index) { return self.fail_reason(node_index,5); }
                 if !consumes && !borrow && !slice_borrow && self.expression_domain(argument) != 0 { return self.fail(argument); }
+                if borrow && arg.kind==AstKind::ExprIdent {
+                    let owner:usize=self.slot(argument);
+                    if owner<self.count && self.deferred[owner]==2 { return self.fail_reason(argument,5); }
+                }
                 if borrow && !self.collect_borrow_roots(argument, unsafe { borrowed as *mut u8 }, 0) { return self.fail(argument); }
                 if slice_borrow || (borrow && sem.byte_view_array(self.nodes,self.node_count,argument,self.source,self.source_len)!=0) {
                     if slice_mutable && !self.mutable_loan_available(argument) { return self.fail(argument); }
@@ -7547,6 +7687,13 @@ impl NativeOwnershipCheck {
         let owner: usize = self.slot(argument);
         if owner >= self.count || self.domains[owner] != 1 || self.states[owner] != 1
             || self.deferred[owner] != 0 || !self.deferred_void_cleanup(call) { return self.fail_reason(call,5); }
+        let sem:Sema=Sema::new();
+        if sem.element_cleanup_count(self.nodes,self.node_count,call,self.source,self.source_len)!=0 {
+            // Distinguish an element reservation from ordinary deferred
+            // borrowing so indexing cannot consume a reserved element.
+            self.deferred[owner]=2;
+            return true;
+        }
         if !self.expression(call,false,0) { return false; }
         if self.states[owner] != 2 { return self.fail_reason(call,5); }
         // The scheduled call is the sole consumer. Until exit, the binding

@@ -1,0 +1,9 @@
+module slice_resource_element_double_cleanup;
+struct Handle { pub slot:u32; }
+fn close(value:sole Handle)->void {}
+fn consume(items:sole [Handle;1])->void {}
+pub fn main_entry()->u32 {
+    using close let owned:sole [Handle;1]=[Handle{slot:0}];
+    consume(owned);
+    return 0;
+}

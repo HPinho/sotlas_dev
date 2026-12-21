@@ -1,0 +1,43 @@
+module slice_resource_element_cleanup;
+struct Handle { pub slot:u32; pub amount:u32; }
+static mut active:[u32;3]=0;
+static mut order:[u32;1]=0;
+enum Work { Ok(u32), Err(u32) }
+
+fn open(slot:u32,amount:u32)->Handle {
+    unsafe { active[slot]=amount; }
+    return Handle{slot:slot,amount:amount};
+}
+fn close(handle:sole Handle)->void {
+    let slot:u32=handle.slot;
+    unsafe {
+        if active[slot]==0 { order[0]=99999; }
+        active[slot]=0;
+        order[0]=order[0]*10+slot+1;
+    }
+}
+fn observe(items:&[sole Handle])->u32 {
+    return items[0].amount+items[1].amount+items[2].amount;
+}
+fn run(early:bool)->u32 {
+    using close let items:sole [Handle;3]=[open(0,7),open(1,13),open(2,22)];
+    if early { return observe(items); }
+    return observe(items[..]);
+}
+fn fail()->Work { return Work::Err(42); }
+fn propagate()->Work {
+    using close let items:sole [Handle;3]=[open(0,7),open(1,13),open(2,22)];
+    let value:u32=fail()?;
+    return Work::Ok(value);
+}
+pub fn main_entry()->u32 {
+    if run(true)!=42 || unsafe{order[0]}!=321 { return 1; }
+    if run(false)!=42 || unsafe{order[0]}!=321321 { return 2; }
+    match propagate() {
+        Work::Ok(value) => { return 4; },
+        Work::Err(code) => { if code!=42 { return 5; } },
+    }
+    if unsafe{order[0]}!=321321321 { return 6; }
+    if unsafe{active[0]}!=0 || unsafe{active[1]}!=0 || unsafe{active[2]}!=0 { return 3; }
+    return 0;
+}

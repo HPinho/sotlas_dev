@@ -1,0 +1,8 @@
+module slice_resource_element_wrong_cleanup;
+struct Handle { pub slot:u32; }
+struct Other { pub slot:u32; }
+fn close(value:sole Other)->void {}
+pub fn main_entry()->u32 {
+    using close let owned:sole [Handle;1]=[Handle{slot:0}];
+    return 0;
+}

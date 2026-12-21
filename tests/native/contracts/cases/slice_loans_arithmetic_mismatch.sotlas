@@ -1,0 +1,6 @@
+module slice_loans_arithmetic_mismatch;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+fn split(data:&mut [u32],a:usize,b:usize)->void {
+    if a+1<=b-1 { write(data[..(a+2)],data[(b-1)..]); }
+}
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,21 @@
+module slice_carrier_multi_return;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u32]; }
+fn split(data:&mut [u32],pivot:usize)->Pair {
+    let halves:Pair=Pair{left:data[..pivot],right:data[pivot..]};
+    return halves;
+}
+fn write(a:&mut [u32],b:&mut [u32])->void {
+    a[0]=20;
+    b[0]=22;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    {
+        let halves:Pair=split(data,2);
+        let tail:&mut [u32]=halves.right[..1];
+        write(halves.left,tail);
+        if halves.left[0]!=20 || tail[0]!=22 { return 1; }
+    }
+    if data[0]+data[2]!=42 || data[1]!=2 || data[3]!=4 { return 2; }
+    return 0;
+}

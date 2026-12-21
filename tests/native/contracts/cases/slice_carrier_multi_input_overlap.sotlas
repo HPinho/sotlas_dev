@@ -1,0 +1,11 @@
+module slice_carrier_multi_input_overlap;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u32]; }
+fn combine(first:&mut [u32],second:&mut [u32])->Pair {
+    let pair:Pair=Pair{left:first,right:second};
+    return pair;
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;4]=[1,2,3,4];
+    let pair:Pair=combine(data[..3],data[2..]);
+    return pair.left[0];
+}

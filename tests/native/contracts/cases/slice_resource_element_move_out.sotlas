@@ -1,0 +1,8 @@
+module slice_resource_element_move_out;
+struct Handle { pub slot:u32; }
+fn close(value:sole Handle)->void {}
+pub fn main_entry()->u32 {
+    using close let owned:sole [Handle;1]=[Handle{slot:0}];
+    close(owned[0]);
+    return 0;
+}

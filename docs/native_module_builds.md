@@ -102,8 +102,8 @@ The ABI covers independently compiled Sotlas sources and trusted artifacts
 produced from them. Passing or returning carrier records across independent
 units, resource views written `&[sole T]`, elements with array fields and
 C FFI remain outside this profile. Internal functions can return carrier
-records with shared fields or one mutable field bound to the sole slice input
-using the native aggregate return convention.
+records with shared fields or several disjoint mutable fields derived from
+compatible slice inputs using the native aggregate return convention.
 
 ### Source lists
 

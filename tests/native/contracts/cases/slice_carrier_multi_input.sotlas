@@ -1,0 +1,18 @@
+module slice_carrier_multi_input;
+struct Pair { pub left:&mut [u32]; pub right:&mut [u64]; }
+fn package(first:&mut [u32],second:&mut [u64])->Pair {
+    let pair:Pair=Pair{left:first,right:second[1..]};
+    return pair;
+}
+fn choose(first:&mut [u32],second:&mut [u64])->&mut [u64] {
+    let pair:Pair=package(first,second);
+    pair.left[0]=20;
+    return pair.right;
+}
+pub fn main_entry()->u32 {
+    let mut first:[u32;1]=[7];
+    let mut second:[u64;2]=[13,15];
+    { let selected:&mut [u64]=choose(first,second); selected[0]=22; }
+    if first[0]!=20 || second[0]!=13 || second[1]!=22 { return 1; }
+    return 0;
+}
