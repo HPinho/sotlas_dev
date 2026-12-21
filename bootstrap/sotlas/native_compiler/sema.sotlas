@@ -898,6 +898,11 @@ impl Sema {
                 ) {
                 return false;
             }
+            if self.heap_drop_call(nodes,node_count,node_index,source,source_len) {
+                if self.heap_drop_destructor(nodes,node_count,node_index,source,source_len)==0 { return self.reject_node(node); }
+                node_index+=1;
+                continue;
+            }
             if node.kind == AstKind::ExprCall
                 && self.slice_call_result(nodes,node_count,node_index,source,source_len)!=0
                 && !self.check_byte_view_use(nodes,node_count,node_index,source,source_len) {
@@ -2295,6 +2300,12 @@ impl Sema {
             if parent.kind == AstKind::PatternOr { return true; }
             if parent.kind == AstKind::PatternField { return true; }
             if parent.kind == AstKind::PatternArray { return true; }
+            if parent.kind==AstKind::ExprCall && self.heap_drop_call(nodes,node_count,parent_index,source,source_len) {
+                let callee:usize=parent.first_child;
+                let pointer:usize=unsafe{(*(nodes+callee)).next_sibling};
+                if expression_index==callee || (pointer!=0 && pointer<node_count
+                    && unsafe{(*(nodes+pointer)).next_sibling}==expression_index) { return true; }
+            }
             if parent.kind == AstKind::ExprCall && parent.first_child == expression_index {
                 if self.find_module_function(
                     nodes, node_count, expression_index, source, source_len
@@ -5525,6 +5536,56 @@ impl Sema {
         return self.indexed_element_matches(source,length,found,element);
     }
 
+    pub fn heap_drop_call(self:&Self,nodes:*const AstNode,count:usize,index:usize,
+        source:*const u8,length:usize)->bool {
+        if index==0 || index>=count { return false; }
+        let call:AstNode=unsafe{*(nodes+index)};
+        if call.kind!=AstKind::ExprCall || call.first_child==0 || call.first_child>=count { return false; }
+        let callee:AstNode=unsafe{*(nodes+call.first_child)};
+        return callee.kind==AstKind::ExprIdent
+            && self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"drop_heap_elements",18);
+    }
+
+    pub fn heap_drop_destructor(self:&Self,nodes:*const AstNode,count:usize,index:usize,
+        source:*const u8,length:usize)->usize {
+        if !self.heap_drop_call(nodes,count,index,source,length) || !self.is_in_unsafe_block(nodes,count,index) { return 0; }
+        let call:AstNode=unsafe{*(nodes+index)};
+        if call.parent==0 || call.parent>=count { return 0; }
+        let registration:AstNode=unsafe{*(nodes+call.parent)};
+        if registration.kind!=AstKind::DeferStmt || registration.int_value!=0 { return 0; }
+        let pointer:usize=unsafe{(*(nodes+call.first_child)).next_sibling};
+        if pointer==0 || pointer>=count || unsafe{(*(nodes+pointer)).kind}!=AstKind::ExprIdent { return 0; }
+        let binding:usize=self.find_visible_binding(nodes,count,pointer,source,length);
+        if binding==0 || binding>=count || unsafe{(*(nodes+binding)).int_value}!=0 { return 0; }
+        let typ:usize=self.binding_type_ref(nodes,count,binding);
+        if typ==0 || typ>=count { return 0; }
+        let pointer_type:AstNode=unsafe{*(nodes+typ)};
+        if pointer_type.int_value!=0 || !self.source_slice_equals_compact(source,length,pointer_type.str_offset,
+            pointer_type.str_len,"*mutNativeVector",16) { return 0; }
+        let name:usize=unsafe{(*(nodes+pointer)).next_sibling};
+        if name==0 || name>=count { return 0; }
+        let identifier:AstNode=unsafe{*(nodes+name)};
+        if identifier.kind!=AstKind::ExprIdent || identifier.next_sibling!=0 { return 0; }
+        let function:usize=self.find_module_function(nodes,count,name,source,length);
+        if function==0 || function>=count { return 0; }
+        let declaration:AstNode=unsafe{*(nodes+function)};
+        if declaration.kind!=AstKind::FnDecl || declaration.int_value!=0
+            || declaration.first_child==0 || declaration.first_child>=count { return 0; }
+        let parameter:AstNode=unsafe{*(nodes+declaration.first_child)};
+        if parameter.kind!=AstKind::ParamDecl || parameter.first_child==0 || parameter.first_child>=count
+            || parameter.next_sibling==0 || parameter.next_sibling>=count { return 0; }
+        let owner:AstNode=unsafe{*(nodes+parameter.first_child)};
+        let result:AstNode=unsafe{*(nodes+parameter.next_sibling)};
+        if owner.int_value!=1 || result.kind!=AstKind::TypeRef || result.int_value!=0
+            || !self.source_slice_equals(source,length,result.str_offset,result.str_len,"void",4)
+            || result.next_sibling==0 || result.next_sibling>=count
+            || unsafe{(*(nodes+result.next_sibling)).kind}!=AstKind::Block { return 0; }
+        let record:usize=self.cleanup_storage_record(nodes,count,parameter.first_child,source,length);
+        if record==0 || self.slice_scalar_type(nodes,count,parameter.first_child,source,length,true)!=0
+            || !self.ownership_pod_type(nodes,count,record,source,length,0) { return 0; }
+        return function;
+    }
+
     pub fn cleanup_storage_record(self:&Self,nodes:*const AstNode,count:usize,typ:usize,
         source:*const u8,length:usize)->usize {
         if typ==0 || typ>=count { return 0; }
@@ -7052,6 +7113,19 @@ impl NativeOwnershipCheck {
             return self.slice_range_pair_disjoint(second,first,depth+1,budget);
         }
         let sem:Sema=Sema::new();
+        let mut origin_argument:usize=sem.mutable_slice_call_argument(self.nodes,self.node_count,first,0,
+            self.source,self.source_len);
+        if origin_argument!=0 {
+            while origin_argument!=0 {
+                if !self.slice_range_pair_disjoint(origin_argument,second,depth+1,budget) { return false; }
+                origin_argument=sem.mutable_slice_call_argument(self.nodes,self.node_count,first,origin_argument,
+                    self.source,self.source_len);
+            }
+            return true;
+        }
+        if sem.mutable_slice_call_argument(self.nodes,self.node_count,second,0,self.source,self.source_len)!=0 {
+            return self.slice_range_pair_disjoint(second,first,depth+1,budget);
+        }
         if self.returned_slice_fields_disjoint(first,second) { return true; }
         let mut left_begin:u64=0;
         let mut left_end:u64=0;
@@ -7112,7 +7186,7 @@ impl NativeOwnershipCheck {
         let mut depth:usize=0;
         while child!=0 && child<self.node_count && depth<64 {
             let parent:usize=unsafe{(*(self.nodes+child)).parent};
-            if parent==0 || parent>=self.node_count { return false; }
+            if parent==0 || parent>=self.node_count { break; }
             let node:AstNode=unsafe{*(self.nodes+parent)};
             if node.kind==AstKind::IfStmt && node.first_child!=0 && node.first_child<self.node_count {
                 let condition:usize=node.first_child;
@@ -7134,7 +7208,105 @@ impl NativeOwnershipCheck {
             child=parent;
             depth+=1;
         }
+        return self.slice_mutable_loop_orders(first,second,low,high);
+    }
+
+    // For mutable endpoint locals, a loop condition refreshes the comparison
+    // on every backedge. Both views must be evaluated in the same direct call.
+    pub fn slice_mutable_loop_orders(self:&Self,first:usize,second:usize,low:usize,high:usize)->bool {
+        let lower:usize=self.slice_endpoint_binding(low);
+        let upper:usize=self.slice_endpoint_binding(high);
+        if lower==0 || upper==0 { return false; }
+        let sem:Sema=Sema::new();
+        let function:usize=sem.slice_enclosing_function(self.nodes,self.node_count,first);
+        if function==0 || !self.slice_endpoints_local(function,lower,upper) { return false; }
+        let mut statement:usize=first;
+        let mut depth:usize=0;
+        while statement!=0 && statement<self.node_count && depth<64 {
+            let block:usize=unsafe{(*(self.nodes+statement)).parent};
+            if block==0 || block>=self.node_count { return false; }
+            let scope:AstNode=unsafe{*(self.nodes+block)};
+            if scope.kind==AstKind::Block {
+                let loop_node:usize=scope.parent;
+                if loop_node==0 || loop_node>=self.node_count
+                    || unsafe{(*(self.nodes+statement)).kind}!=AstKind::ExprCall
+                    || !self.slice_node_in_scope(second,statement) { return false; }
+                let header:AstNode=unsafe{*(self.nodes+loop_node)};
+                let condition:usize=header.first_child;
+                if header.kind!=AstKind::WhileStmt || condition==0 || condition>=self.node_count
+                    || unsafe{(*(self.nodes+condition)).next_sibling}!=block
+                    || !self.slice_loop_condition_orders(condition,lower,upper,0) { return false; }
+                let mut current:usize=scope.first_child;
+                while current!=0 && current<self.node_count {
+                    if !self.slice_endpoint_writes_clear(current,lower,upper,0) { return false; }
+                    if current==statement { return true; }
+                    current=unsafe{(*(self.nodes+current)).next_sibling};
+                }
+                return false;
+            }
+            statement=block;
+            depth+=1;
+        }
         return false;
+    }
+
+    pub fn slice_endpoint_binding(self:&Self,index:usize)->usize {
+        if index==0 || index>=self.node_count || unsafe{(*(self.nodes+index)).kind}!=AstKind::ExprIdent { return 0; }
+        let sem:Sema=Sema::new();
+        let binding:usize=sem.find_visible_binding(self.nodes,self.node_count,index,self.source,self.source_len);
+        if binding==0 || binding>=self.node_count { return 0; }
+        let declaration:AstNode=unsafe{*(self.nodes+binding)};
+        if declaration.kind==AstKind::LetStmt || declaration.kind==AstKind::ParamDecl { return binding; }
+        return 0;
+    }
+
+    pub fn slice_endpoints_local(self:&Self,function:usize,low:usize,high:usize)->bool {
+        if !self.slice_node_in_scope(low,function) || !self.slice_node_in_scope(high,function) { return false; }
+        let mut index:usize=1;
+        while index<self.node_count {
+            let node:AstNode=unsafe{*(self.nodes+index)};
+            if node.kind==AstKind::ExprUnary && node.int_value==92 && self.slice_node_in_scope(index,function) {
+                let referenced:usize=self.slice_endpoint_binding(node.first_child);
+                if referenced==low || referenced==high { return false; }
+            }
+            index+=1;
+        }
+        return true;
+    }
+
+    pub fn slice_endpoint_writes_clear(self:&Self,index:usize,low:usize,high:usize,depth:usize)->bool {
+        if index==0 || index>=self.node_count || depth>=32 { return false; }
+        let node:AstNode=unsafe{*(self.nodes+index)};
+        if node.kind==AstKind::AssignStmt {
+            let assigned:usize=self.slice_endpoint_binding(node.first_child);
+            if assigned==low || assigned==high { return false; }
+        }
+        let mut child:usize=node.first_child;
+        while child!=0 && child<self.node_count {
+            if !self.slice_endpoint_writes_clear(child,low,high,depth+1) { return false; }
+            child=unsafe{(*(self.nodes+child)).next_sibling};
+        }
+        return child==0;
+    }
+
+    pub fn slice_loop_condition_orders(self:&Self,index:usize,low:usize,high:usize,depth:usize)->bool {
+        if index==0 || index>=self.node_count || depth>=24 { return false; }
+        let node:AstNode=unsafe{*(self.nodes+index)};
+        let left:usize=node.first_child;
+        if node.kind!=AstKind::ExprBinary || left==0 || left>=self.node_count { return false; }
+        let right:usize=unsafe{(*(self.nodes+left)).next_sibling};
+        if node.int_value==110 {
+            return self.slice_loop_condition_orders(left,low,high,depth+1)
+                || self.slice_loop_condition_orders(right,low,high,depth+1);
+        }
+        if node.int_value==111 {
+            return self.slice_loop_condition_orders(left,low,high,depth+1)
+                && self.slice_loop_condition_orders(right,low,high,depth+1);
+        }
+        let a:usize=self.slice_endpoint_binding(left);
+        let b:usize=self.slice_endpoint_binding(right);
+        if a==low && b==high { return node.int_value==86 || node.int_value==88 || node.int_value==89; }
+        return a==high && b==low && (node.int_value==86 || node.int_value==90 || node.int_value==91);
     }
 
     // A terminating branch leaves its complementary fact on subsequent
@@ -7939,7 +8111,12 @@ impl NativeOwnershipCheck {
             if node.kind == AstKind::DeferStmt && node.int_value == 1 {
                 if !self.reserve_using_cleanup(node.first_child) { return 0; }
             } else if node.kind == AstKind::DeferStmt {
-                if !self.defer_ownership_free(node.first_child,0) {
+                let sem:Sema=Sema::new();
+                if sem.heap_drop_call(self.nodes,self.node_count,node.first_child,self.source,self.source_len) {
+                    if sem.heap_drop_destructor(self.nodes,self.node_count,node.first_child,self.source,self.source_len)==0 {
+                        self.fail_reason(node.first_child,5); return 0;
+                    }
+                } else if !self.defer_ownership_free(node.first_child,0) {
                     if node.first_child == 0 || node.first_child >= self.node_count {
                         self.fail_reason(index,5); return 0;
                     }

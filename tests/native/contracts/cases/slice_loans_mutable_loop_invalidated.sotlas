@@ -1,0 +1,12 @@
+module slice_loans_mutable_loop_invalidated;
+fn step(a:&mut [u32],b:&mut [u32])->void { a[0]=1; b[0]=2; }
+fn work(data:&mut [u32])->void {
+    let mut end:usize=1;
+    let mut start:usize=3;
+    while end<=start {
+        end+=3;
+        step(data[..end],data[start..]);
+        start-=1;
+    }
+}
+pub fn main_entry()->u32 { return 0; }

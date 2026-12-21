@@ -210,4 +210,7 @@ order and the dynamic drain checks invalidated views, cleared storage and
 heap release. Dynamic buffer batches are reclaimed on return and error
 propagation. Alias tests cover mixed permission results, common guard facts
 inside loops and calls that preserve the bounds of the passed view.
-The suite has 461 contracts.
+Heap cleanup contracts check reverse destruction, heap release, and traps on
+layout mismatch. Alias contracts check mutable loop endpoints, intervening
+writes, address escape and all possible origins of an internal call.
+The suite has 468 contracts.

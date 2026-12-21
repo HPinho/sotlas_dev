@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1521](https://github.com/HPinho/sotlas_dev/actions/runs/50794014741)
-passed for `56fe731656ff2183e6143d793de0d334cdd11e4e`.
+[CI #1522](https://github.com/HPinho/sotlas_dev/actions/runs/50830498989)
+passed for `59ecd3555890f762b6a49f6c8f2e667c4b7c4953`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -177,7 +177,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Symbolic disjointness from guarded ordering of matching immutable expressions, including unsigned addition, subtraction and multiplication.
      - [x] Facts in both conditional branches and after an earlier guard that exits its block path.
      - [x] Facts common to alternative guard paths, immutable loop guards, and range forwarding through calls that return a slice input unchanged.
-     - [ ] General alias dataflow across mutated loop-carried state and arbitrary call summaries.
+     - [x] Fresh loop guards for mutable, unaliased endpoint locals and conservative range unions for all compatible origins of a returned mutable slice.
+     - [ ] General alias dataflow for escaped mutable state, nested joins, and foreign or unchecked calls.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
      - [x] Read-only and whole-element mutable slices of pointer-free records.
@@ -189,7 +190,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Destruction of matching resource leaves in nested records and fixed arrays, plus explicit draining of dynamic vector storage.
      - [x] Mixed shared and exclusive record returns, including separate modules, with loans retained by permission.
      - [x] Automatic typed cleanup of variable-length buffer batches in the native pool.
-     - [ ] Generic element destructor dispatch for heap-backed owners.
+     - [x] Deferred typed element destructor dispatch for heap-backed vectors of pointer-free records.
+     - [ ] Safe generic heap-owned collections and recursive drop for arbitrary non-POD layouts.
 
 ### Remaining priorities
 

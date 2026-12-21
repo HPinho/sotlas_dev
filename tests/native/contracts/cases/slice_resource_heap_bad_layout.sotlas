@@ -1,0 +1,21 @@
+module slice_resource_heap_bad_layout;
+import sotlas::runtime::heap::*;
+import sotlas::runtime::vector::*;
+
+struct Token { pub id:u32; pub other:u32; }
+fn release(value:sole Token)->void {}
+pub fn main_entry()->u32 {
+    let mut bytes:[u8;128]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut words:[u64;32]=0;
+    let address:usize=unsafe{(words as *mut u64) as usize};
+    let slots:*mut NativeHeapSlot=unsafe{address as *mut NativeHeapSlot};
+    let mut heap:NativeHeap=native_heap_empty();
+    let handle:*mut NativeHeap=unsafe{(&mut heap) as *mut NativeHeap};
+    if !native_heap_open(handle,buffer,128,slots,8) { return 1; }
+    let mut owner:NativeVector=native_vector_empty();
+    let vector:*mut NativeVector=unsafe{(&mut owner) as *mut NativeVector};
+    if !native_vector_open(vector,handle,4,4) { return 2; }
+    unsafe { defer drop_heap_elements(vector,release); }
+    return 0;
+}

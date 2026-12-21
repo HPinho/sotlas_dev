@@ -9640,6 +9640,82 @@ impl ScalarLowering {
         return true;
     }
 
+    pub fn heap_drop_runtime_function(self:&Self,name:*const u8,length:usize)->usize {
+        let sem:Sema=Sema::new();
+        let mut index:usize=1;
+        let mut found:usize=0;
+        while index<self.node_count {
+            let node:AstNode=unsafe{*(self.nodes+index)};
+            if node.kind==AstKind::FnDecl && sem.source_slice_equals(self.source,self.source_len,
+                node.str_offset,node.str_len,name,length) {
+                if found!=0 { return 0; }
+                found=index;
+            }
+            index+=1;
+        }
+        return found;
+    }
+
+    pub fn cfg_heap_drop_call(mut self:&mut Self,function:usize,result:u32,typ:TargetTypeTag,
+        first:u32,second:u32,third:u32,node:usize)->bool {
+        if function==0 || first==0 { return false; }
+        let count:u32=self.function_parameter_count_from_ast(function);
+        if self.function_return_type_from_ast(function)!=typ
+            || (count!=1 && count!=3) || (count==3 && (second==0 || third==0)) { return false; }
+        let capability:u64=self.call_capability_profile(function,count);
+        let operand:u32=self.operand_count as u32;
+        if capability==18446744073709551615 || !self.append_operand(first)
+            || (count==3 && (!self.append_operand(second) || !self.append_operand(third)))
+            || !self.append_instruction(TargetOpcode::Call,result,typ,operand,count,node) { return false; }
+        let declaration:AstNode=unsafe{*(self.nodes+function)};
+        let call:usize=self.instruction_count-1;
+        unsafe {
+            (*(self.instructions+call)).symbol=TargetSourceSlice{offset:declaration.str_offset,length:declaration.str_len};
+            (*(self.instructions+call)).flags=TARGET_CALL_CAPABILITIES_TYPED;
+            (*(self.instructions+call)).immediate_bits=capability;
+        }
+        return true;
+    }
+
+    pub fn cfg_destroy_heap_elements(mut self:&mut Self,call:usize,destructor:usize,
+        first_parameter:usize,parameter_count:usize)->bool {
+        let record:u32=self.function_parameter_struct_from_ast(destructor,0);
+        if !self.array_record_copyable(record,0) { return false; }
+        let ready:usize=self.heap_drop_runtime_function("native_vector_drop_ready",24);
+        let take:usize=self.heap_drop_runtime_function("native_vector_take_last",23);
+        let finish:usize=self.heap_drop_runtime_function("native_vector_finish_drop",25);
+        let callee:usize=unsafe{(*(self.nodes+call)).first_child};
+        let argument:usize=unsafe{(*(self.nodes+callee)).next_sibling};
+        let vector:u32=self.lower_expression(argument,TargetTypeTag::Pointer,first_parameter,parameter_count);
+        let scratch:u32=self.allocate_struct(record,call);
+        let stride:u32=self.byte_view_count(self.struct_sizes[record as usize-1] as usize,call);
+        let alignment:u32=self.byte_view_count(self.struct_alignments[record as usize-1] as usize,call);
+        let heading:u32=self.cfg_reserve_block();
+        let body:u32=self.cfg_reserve_block();
+        let closing:u32=self.cfg_reserve_block();
+        let reject:u32=self.cfg_reserve_block();
+        let done:u32=self.cfg_reserve_block();
+        let checked:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        if scratch==0 || heading==0 || body==0 || closing==0 || reject==0 || done==0 || checked==0
+            || !self.cfg_heap_drop_call(ready,checked,TargetTypeTag::Bool,vector,stride,alignment,call)
+            || !self.cfg_pattern_branch(checked,heading,reject,call) { return false; }
+        self.cfg_begin(heading);
+        let popped:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        if popped==0 || !self.cfg_heap_drop_call(take,popped,TargetTypeTag::Bool,vector,scratch,stride,call)
+            || !self.cfg_pattern_branch(popped,body,closing,call) { return false; }
+        self.cfg_begin(body);
+        if !self.cfg_heap_drop_call(destructor,0,TargetTypeTag::Void,scratch,0,0,call)
+            || !self.cfg_jump(heading,call) { return false; }
+        self.cfg_begin(closing);
+        let closed:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        if closed==0 || !self.cfg_heap_drop_call(finish,closed,TargetTypeTag::Bool,vector,0,0,call)
+            || !self.cfg_pattern_branch(closed,done,reject,call) { return false; }
+        self.cfg_begin(reject);
+        if !self.cfg_match_trap(call) { return false; }
+        self.cfg_begin(done);
+        return true;
+    }
+
     pub fn cfg_emit_defers(mut self: &mut Self, base: usize,
         first_parameter: usize, parameter_count: usize, depth: usize) -> bool {
         if base > self.defer_count || self.defer_count > 128 || depth >= 64 { return false; }
@@ -9667,7 +9743,10 @@ impl ScalarLowering {
             let mut valid: bool = false;
             let sem:Sema=Sema::new();
             let elements:usize=sem.element_cleanup_count(self.nodes,self.node_count,payload,self.source,self.source_len);
-            if elements!=0 {
+            let destructor:usize=sem.heap_drop_destructor(self.nodes,self.node_count,payload,self.source,self.source_len);
+            if destructor!=0 {
+                valid=self.cfg_destroy_heap_elements(payload,destructor,first_parameter,parameter_count);
+            } else if elements!=0 {
                 valid=self.cfg_destroy_array_elements(payload,elements);
             } else if node.kind==AstKind::Block && node.int_value==3 {
                 valid=self.cfg_parallel_assignment(payload,first_parameter,parameter_count);

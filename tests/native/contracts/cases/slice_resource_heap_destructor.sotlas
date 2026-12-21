@@ -1,0 +1,39 @@
+module slice_resource_heap_destructor;
+import sotlas::runtime::heap::*;
+import sotlas::runtime::vector::*;
+
+struct Token { pub id:u32; pub stamp:u32; }
+static mut order:[u32;1]=0;
+static mut count:[u32;1]=0;
+
+fn release(item:sole Token)->void {
+    if item.stamp!=42 { unsafe{order[0]=99999;} return; }
+    unsafe{order[0]=order[0]*10+item.id; count[0]+=1;}
+}
+fn work(heap:*mut NativeHeap,early:bool)->u32 {
+    let mut owner:NativeVector=native_vector_empty();
+    let vector:*mut NativeVector=unsafe{(&mut owner) as *mut NativeVector};
+    if !native_vector_open(vector,heap,8,4) { return 1; }
+    unsafe {
+        defer drop_heap_elements(vector,release);
+        let values:[Token;3]=[Token{id:1,stamp:42},Token{id:2,stamp:42},Token{id:3,stamp:42}];
+        let address:usize=(values as *const Token) as usize;
+        if !native_vector_append(vector,address as *const u8,3) { return 2; }
+        if early { return 0; }
+    }
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let mut bytes:[u8;128]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut words:[u64;32]=0;
+    let address:usize=unsafe{(words as *mut u64) as usize};
+    let slots:*mut NativeHeapSlot=unsafe{address as *mut NativeHeapSlot};
+    let mut heap:NativeHeap=native_heap_empty();
+    let handle:*mut NativeHeap=unsafe{(&mut heap) as *mut NativeHeap};
+    if !native_heap_open(handle,buffer,128,slots,8) { return 3; }
+    if work(handle,true)!=0 || heap.used!=0 || unsafe{order[0]}!=321 { return 4; }
+    if work(handle,false)!=0 || heap.used!=0 || unsafe{order[0]}!=321321 { return 5; }
+    if unsafe{count[0]}!=6 || !native_heap_close(handle) { return 6; }
+    return 0;
+}

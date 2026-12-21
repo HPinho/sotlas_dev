@@ -18,10 +18,9 @@ stride is a positive byte size through 4096. Alignment is a power of two through
 4096 and must divide the stride. Counts and indices are in elements; byte
 multiplication is checked before allocation or movement.
 
-This is a byte-layout API for trivially copied POD elements, not language-level
-generics or a container for resources needing retain/release or destructors.
-Examples include bytes, u64 values and plain records with caller-validated
-layout. The descriptor must remain outside the heap's backing buffer, control
+The ordinary editing API copies and moves bytes. It accepts bytes, u64 values
+and plain records with caller-validated layouts. The descriptor must remain
+outside the heap's backing buffer, control
 record and metadata. Its storage and the heap must outlive the vector and all
 views. Do not copy live descriptors, reset their revisions, modify their public
 fields or release/resize their internal allocation through the heap API.
@@ -58,6 +57,25 @@ to length; an empty shrink returns its allocation. Close clears and releases
 the allocation. Raw aliases are invalid after growth, shrink or close, and must
 not be retained across mutations. Logical removal does not promise secure
 erasure of discarded bytes.
+
+## Deferred element destruction
+
+The native compiler recognizes `defer drop_heap_elements(vector, destructor)`
+inside an `unsafe` block. The vector argument is an immutable local binding
+of type `*mut NativeVector`. The destructor is a visible internal function
+with a single `sole T` parameter and a `void` result. `T` is a pointer-free
+record with a native layout.
+
+The compiler uses the record's size and alignment to check the vector before
+draining it. Each initialized element is moved into typed scratch storage in
+reverse order, then passed to the destructor. Removing an element clears its
+slot and invalidates old views. The cleanup closes the vector once empty.
+An incompatible layout, exhausted revision or failed close traps.
+
+The caller supplies initialized `T` values with this exact layout and keeps
+the vector descriptor and heap alive until cleanup completes. During the
+drain, the destructor must leave the vector and heap descriptor valid and
+must never read or mutate the draining vector through another alias.
 
 ## Kernel use
 

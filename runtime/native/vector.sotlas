@@ -158,6 +158,20 @@ pub fn native_vector_take_last(mut p:*mut NativeVector,destination:*mut u8,capac
     return true;
 }
 
+// Used by the native compiler's deferred, typed element destructor.
+pub fn native_vector_drop_ready(p:*const NativeVector,stride:usize,alignment:usize)->bool {
+    if !vector_mutable(p) { return false; }
+    let maximum:u64=18446744073709551615;
+    unsafe {
+        return p.stride==stride && p.alignment==alignment
+            && (p.length as u64)<=maximum-p.revision;
+    }
+}
+
+pub fn native_vector_finish_drop(p:*mut NativeVector)->bool {
+    return native_vector_shape(p) && unsafe{p.length==0} && native_vector_close(p);
+}
+
 pub fn native_vector_set(mut p:*mut NativeVector,index:usize,source:*const u8)->bool {
     if !vector_mutable(p) {return false;}
     unsafe{if index>=p.length || !native_heap_write(p.storage,index*p.stride,source,p.stride) {return false;}p.revision+=1;}return true;

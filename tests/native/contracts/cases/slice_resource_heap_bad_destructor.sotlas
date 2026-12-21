@@ -1,0 +1,10 @@
+module slice_resource_heap_bad_destructor;
+import sotlas::runtime::vector::*;
+struct Token { pub id:u32; }
+fn release(item:Token)->void {}
+pub fn main_entry()->u32 {
+    let mut owner:NativeVector=native_vector_empty();
+    let vector:*mut NativeVector=unsafe{(&mut owner) as *mut NativeVector};
+    unsafe { defer drop_heap_elements(vector,release); }
+    return 0;
+}
