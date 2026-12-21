@@ -1,0 +1,14 @@
+module slice_carrier_mixed_conflict;
+struct Views { pub head:&[u32]; pub tail:&mut [u32]; }
+fn pack(head:&[u32],tail:&mut [u32])->Views {
+    let result:Views=Views{head:head,tail:tail};
+    return result;
+}
+fn write(view:&mut [u32])->void { view[0]=42; }
+pub fn main_entry()->u32 {
+    let mut first:[u32;1]=[1];
+    let mut second:[u32;1]=[2];
+    let views:Views=pack(first,second);
+    write(first);
+    return views.head[0];
+}

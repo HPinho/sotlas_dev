@@ -115,6 +115,22 @@ class NativeModuleBuildTests(unittest.TestCase):
                 self.build(target, manifest)
                 self.verify(target)
 
+    def test_separate_modules_preserve_both_loan_kinds_in_a_mixed_result(self):
+        layout = 'struct Packet { pub read:&[u32]; pub write:&mut [u32]; }'
+        provider = self.source('mixed slice provider', layout
+            + '@slice_abi pub fn capture(left:&[u32],right:&mut [u32])->Packet {'
+            'let packet:Packet=Packet{read:left,write:right}; return packet; }')
+        caller = self.source('mixed slice caller', layout
+            + '@slice_abi fn capture(left:&[u32],right:&mut [u32])->Packet;'
+            'pub fn main_entry()->u32 { let mut data:[u32;2]=[20,7];'
+            '{ let packet:Packet=capture(data[..1],data[1..]);'
+            'packet.write[0]=42-packet.read[0]; } return data[0]+data[1]; }')
+        manifest = self.manifest('mixed slice modules', [caller, provider])
+        for target in ('elf', 'pe', 'macho'):
+            with self.subTest(target=target):
+                self.build(target, manifest)
+                self.verify(target)
+
     def test_separate_modules_reject_incompatible_slice_carrier_layout(self):
         caller = self.source('shared aggregate caller',
             'struct Report { pub view:&[u32]; pub code:u32; }'

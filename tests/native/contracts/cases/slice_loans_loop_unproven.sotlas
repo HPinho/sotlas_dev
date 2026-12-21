@@ -1,0 +1,9 @@
+module slice_loans_loop_unproven;
+fn overwrite(a:&mut [u32],b:&mut [u32])->void { a[0]=1; b[0]=2; }
+fn check(data:&mut [u32],end:usize,start:usize,override_guard:bool)->void {
+    while end<=start || override_guard {
+        overwrite(data[..end],data[start..]);
+        break;
+    }
+}
+pub fn main_entry()->u32 { return 0; }

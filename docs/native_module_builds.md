@@ -86,8 +86,8 @@ file-identity and atomic-output implementation.
 The native compiler accepts `@slice_abi` on both the provider's definition
 and the caller's bodyless declaration. Parameters and results may use slices
 of supported primitive elements or pointer-free records with scalar and nested
-record fields. A result may also be a record containing shared scalar slices
-or disjoint mutable scalar slices. Plain parameters and results use the
+record fields. A result may also be a record containing shared scalar slices,
+disjoint mutable scalar slices, or both. Plain parameters and results use the
 integer or boolean ABI, with `void` available as a result.
 
 The compiler encodes parameter and result types, element types and mutability
@@ -96,9 +96,9 @@ field types, offsets, sizes and alignment. The linker checks the encoded
 machine signature against each object's ABI note and requires equality of
 the complete symbol to resolve an import. Slice results use a caller-provided
 descriptor. A record result uses caller-provided aggregate storage for its
-inline descriptors. A mutable result can derive from any mutable slice parameter
-with the same element type. The caller retains every such loan when it stores
-the result and can use the inputs again when the result leaves scope.
+inline descriptors. A mutable field can derive from a compatible mutable
+input. A shared field can derive from a shared input or literal storage.
+The caller keeps the corresponding loans active while it stores the result.
 
 The ABI covers independently compiled Sotlas sources and trusted artifacts
 produced from them. Carrier records are results in this ABI. Carrier inputs,

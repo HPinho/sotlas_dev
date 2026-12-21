@@ -1,0 +1,9 @@
+module slice_loans_call_loop_ambiguous;
+fn pick(a:&mut [u32],b:&mut [u32],first:bool)->&mut [u32] {
+    return if first { a } else { b };
+}
+fn overwrite(a:&mut [u32],b:&mut [u32])->void { a[0]=1; b[0]=2; }
+fn check(data:&mut [u32],first:bool)->void {
+    overwrite(pick(data[..1],data[1..],first),data[1..]);
+}
+pub fn main_entry()->u32 { return 0; }

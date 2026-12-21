@@ -1,0 +1,18 @@
+module slice_carrier_mixed_return;
+struct Views { pub head:&[u32]; pub tail:&mut [u32]; }
+fn pack(head:&[u32],tail:&mut [u32])->Views {
+    let result:Views=Views{head:head,tail:tail};
+    return result;
+}
+fn rebuild(data:&mut [u32],value:u32)->void { data[0]=value; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[20,2];
+    {
+        let views:Views=pack(data[..1],data[1..]);
+        let child:&mut [u32]=views.tail;
+        rebuild(child,42-views.head[0]);
+        if views.head[0]+child[0]!=42 { return 1; }
+    }
+    if data[0]+data[1]!=42 { return 2; }
+    return 0;
+}

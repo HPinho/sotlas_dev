@@ -1232,7 +1232,7 @@ impl Sema {
                 }
                 if field!=0 { return 0; }
                 if exclusive_fields==0 { if exclusive_inputs==0 { return child; } return 0; }
-                if result_views==exclusive_fields && input_views==exclusive_inputs { return child; }
+                if result_views!=exclusive_fields || input_views==exclusive_inputs { return child; }
                 return 0;
             } else { return 0; }
             child=node.next_sibling;
@@ -1961,18 +1961,22 @@ impl Sema {
         if self.slice_carrier_result(nodes,count,function,source,length)!=typ { return 0; }
         let record:usize=self.native_try_named_record(nodes,count,typ,typ,source,length);
         let mut field:usize=unsafe{(*(nodes+record)).first_child};
-        let mut code:u32=161;
+        let mut shared:bool=false;
+        let mut exclusive:bool=false;
         while field!=0 && field<count {
             let node:AstNode=unsafe{*(nodes+field)};
             if self.borrowed_slice_field(nodes,count,node.first_child,source,length) {
                 let element:u32=self.slice_scalar_type(nodes,count,node.first_child,source,length,false);
                 if element==0 || element>12 { return 0; }
-                if self.slice_type_mutable(nodes,count,node.first_child,source,length) { code=162; }
+                if self.slice_type_mutable(nodes,count,node.first_child,source,length) { exclusive=true; }
+                else { shared=true; }
             }
             field=node.next_sibling;
         }
         if field!=0 { return 0; }
-        return code;
+        if exclusive && shared { return 163; }
+        if exclusive { return 162; }
+        return 161;
     }
 
     pub fn check_slice_abi_signature(self:&Self,nodes:*const AstNode,count:usize,function:usize,
@@ -2177,7 +2181,9 @@ impl Sema {
             let binding:usize=self.byte_view_binding(nodes,count,index,source,length);
             if binding==0 { return false; }
             let declaration:AstNode=unsafe{*(nodes+binding)};
-            if declaration.kind==AstKind::ParamDecl { return true; }
+            if declaration.kind==AstKind::ParamDecl {
+                return !self.slice_type_mutable(nodes,count,declaration.first_child,source,length);
+            }
             let typ:usize=declaration.first_child;
             if typ==0 || typ>=count { return false; }
             return self.slice_can_return(nodes,count,unsafe{(*(nodes+typ)).next_sibling},source,length,depth+1);
@@ -2201,6 +2207,7 @@ impl Sema {
             if declared.kind!=AstKind::ParamDecl { return argument==0; }
             if argument==0 || argument>=count { return false; }
             if self.byte_view_type(nodes,count,declared.first_child,source,length)
+                && !self.slice_type_mutable(nodes,count,declared.first_child,source,length)
                 && !self.slice_can_return(nodes,count,argument,source,length,depth+1) { return false; }
             parameter=declared.next_sibling;
             argument=unsafe{(*(nodes+argument)).next_sibling};
@@ -6651,6 +6658,11 @@ impl NativeOwnershipCheck {
         if value.kind==AstKind::ExprFieldAccess && self.has_slice_fields {
             let origin:usize=sem.slice_field_origin(self.nodes,self.node_count,index,self.source,self.source_len);
             let field:usize=sem.slice_field_initializer(self.nodes,self.node_count,index,self.source,self.source_len);
+            if field==0 && origin!=0 {
+                let typ:usize=sem.find_struct_field_for_access(self.nodes,self.node_count,index,self.source,self.source_len);
+                let exclusive:bool=sem.slice_type_mutable(self.nodes,self.node_count,typ,self.source,self.source_len);
+                return self.collect_carrier_input_roots(origin,mask,exclusive,depth+1);
+            }
             return self.collect_slice_roots(origin,mask,depth+1) && self.collect_cross_rebind_roots(field,mask,depth+1);
         }
         if value.kind==AstKind::ExprByteSlice {
@@ -6887,6 +6899,28 @@ impl NativeOwnershipCheck {
         return false;
     }
 
+    pub fn collect_carrier_input_roots(self:&Self,call:usize,mask:*mut u8,exclusive:bool,depth:usize)->bool {
+        if depth>=64 { return false; }
+        let sem:Sema=Sema::new();
+        let function:usize=sem.slice_call_function(self.nodes,self.node_count,call,self.source,self.source_len);
+        if function==0 { return false; }
+        let callee:usize=unsafe{(*(self.nodes+call)).first_child};
+        let mut argument:usize=unsafe{(*(self.nodes+callee)).next_sibling};
+        let mut parameter:usize=unsafe{(*(self.nodes+function)).first_child};
+        while parameter!=0 && parameter<self.node_count {
+            let node:AstNode=unsafe{*(self.nodes+parameter)};
+            if node.kind!=AstKind::ParamDecl { return argument==0; }
+            if argument==0 || argument>=self.node_count { return false; }
+            let typ:usize=node.first_child;
+            if sem.byte_view_type(self.nodes,self.node_count,typ,self.source,self.source_len)
+                && sem.slice_type_mutable(self.nodes,self.node_count,typ,self.source,self.source_len)==exclusive
+                && !self.collect_slice_roots(argument,mask,depth+1) { return false; }
+            parameter=node.next_sibling;
+            argument=unsafe{(*(self.nodes+argument)).next_sibling};
+        }
+        return false;
+    }
+
     pub fn mutable_loan_available(self:&Self,source_index:usize)->bool {
         let sem:Sema=Sema::new();
         let mut wanted:[u8;256]=0;
@@ -6898,8 +6932,11 @@ impl NativeOwnershipCheck {
             let mut shared:[u8;256]=0;
             if self.has_slice_fields {
                 let call:usize=sem.slice_carrier_call(self.nodes,self.node_count,binding,self.source,self.source_len);
-                if call!=0 && sem.carrier_mutable_argument(self.nodes,self.node_count,call,0,0,self.source,self.source_len)==0
-                    && !self.collect_slice_roots(call,unsafe{shared as *mut u8},0) { return false; }
+                if call!=0 {
+                    let base:usize=self.slice_range_source(source_index);
+                    let place:usize=sem.slice_place_binding(self.nodes,self.node_count,base,self.source,self.source_len);
+                    if place!=binding && !self.collect_carrier_input_roots(call,unsafe{shared as *mut u8},false,0) { return false; }
+                }
                 let wrapper:usize=sem.slice_carrier_literal(self.nodes,self.node_count,binding,self.source,self.source_len);
                 if wrapper!=0 {
                     let place:usize=sem.slice_place_binding(self.nodes,self.node_count,source_index,self.source,self.source_len);
@@ -6948,13 +6985,48 @@ impl NativeOwnershipCheck {
         let mut depth:usize=0;
         while cursor!=0 && cursor<self.node_count && depth<64 {
             let node:AstNode=unsafe{*(self.nodes+cursor)};
-            if node.kind!=AstKind::ExprIdent { return cursor; }
-            let binding:usize=sem.find_visible_binding(self.nodes,self.node_count,cursor,self.source,self.source_len);
-            if !sem.byte_view_initializer(self.nodes,self.node_count,binding,self.source,self.source_len) { return cursor; }
-            let owner:AstNode=unsafe{*(self.nodes+binding)};
-            if owner.int_value!=0 { return cursor; }
-            cursor=unsafe{(*(self.nodes+owner.first_child)).next_sibling};
+            if node.kind==AstKind::ExprCall {
+                let actual:usize=self.slice_identity_argument(cursor);
+                if actual==0 { return cursor; }
+                cursor=actual;
+            } else {
+                if node.kind!=AstKind::ExprIdent { return cursor; }
+                let binding:usize=sem.find_visible_binding(self.nodes,self.node_count,cursor,self.source,self.source_len);
+                if !sem.byte_view_initializer(self.nodes,self.node_count,binding,self.source,self.source_len) { return cursor; }
+                let owner:AstNode=unsafe{*(self.nodes+binding)};
+                if owner.int_value!=0 { return cursor; }
+                cursor=unsafe{(*(self.nodes+owner.first_child)).next_sibling};
+            }
             depth+=1;
+        }
+        return 0;
+    }
+
+    // Only a function whose entire body returns a slice parameter unchanged
+    // preserves that argument's coordinate system across its call.
+    pub fn slice_identity_argument(self:&Self,call:usize)->usize {
+        let sem:Sema=Sema::new();
+        let function:usize=sem.slice_call_function(self.nodes,self.node_count,call,self.source,self.source_len);
+        let result:usize=sem.slice_function_result(self.nodes,self.node_count,function,self.source,self.source_len);
+        if result==0 { return 0; }
+        let body:usize=unsafe{(*(self.nodes+result)).next_sibling};
+        if body==0 || body>=self.node_count { return 0; }
+        let statement:usize=unsafe{(*(self.nodes+body)).first_child};
+        if statement==0 || statement>=self.node_count { return 0; }
+        let action:AstNode=unsafe{*(self.nodes+statement)};
+        let expression:usize=action.first_child;
+        if action.kind!=AstKind::ReturnStmt || action.next_sibling!=0 || expression==0
+            || expression>=self.node_count || unsafe{(*(self.nodes+expression)).kind}!=AstKind::ExprIdent { return 0; }
+        let binding:usize=sem.byte_view_binding(self.nodes,self.node_count,expression,self.source,self.source_len);
+        let mut parameter:usize=unsafe{(*(self.nodes+function)).first_child};
+        let callee:usize=unsafe{(*(self.nodes+call)).first_child};
+        let mut argument:usize=unsafe{(*(self.nodes+callee)).next_sibling};
+        while parameter!=0 && parameter<self.node_count && argument!=0 && argument<self.node_count {
+            let declaration:AstNode=unsafe{*(self.nodes+parameter)};
+            if declaration.kind!=AstKind::ParamDecl { return 0; }
+            if parameter==binding { return argument; }
+            parameter=declaration.next_sibling;
+            argument=unsafe{(*(self.nodes+argument)).next_sibling};
         }
         return 0;
     }
@@ -7019,9 +7091,14 @@ impl NativeOwnershipCheck {
         let b:AstNode=unsafe{*(self.nodes+right)};
         if a.kind!=AstKind::ExprFieldAccess || b.kind!=AstKind::ExprFieldAccess
             || sem.same_declaration_name(self.source,self.source_len,a,b) { return false; }
-        let binding:usize=sem.slice_place_binding(self.nodes,self.node_count,left,self.source,self.source_len);
-        return binding!=0 && binding==sem.slice_place_binding(self.nodes,self.node_count,right,self.source,self.source_len)
-            && sem.slice_carrier_call(self.nodes,self.node_count,binding,self.source,self.source_len)!=0;
+        if sem.slice_field_initializer(self.nodes,self.node_count,left,self.source,self.source_len)!=0
+            || sem.slice_field_initializer(self.nodes,self.node_count,right,self.source,self.source_len)!=0 { return false; }
+        let origin:usize=sem.slice_field_origin(self.nodes,self.node_count,left,self.source,self.source_len);
+        if origin==0 || origin!=sem.slice_field_origin(self.nodes,self.node_count,right,self.source,self.source_len) { return false; }
+        let left_type:usize=sem.find_struct_field_for_access(self.nodes,self.node_count,left,self.source,self.source_len);
+        let right_type:usize=sem.find_struct_field_for_access(self.nodes,self.node_count,right,self.source,self.source_len);
+        return sem.slice_type_mutable(self.nodes,self.node_count,left_type,self.source,self.source_len)
+            || sem.slice_type_mutable(self.nodes,self.node_count,right_type,self.source,self.source_len);
     }
 
     // A checked comparison of immutable endpoint bindings holds wherever
@@ -7045,6 +7122,12 @@ impl NativeOwnershipCheck {
                     if (yes==child || no==child) && self.slice_node_in_scope(second,child)
                         && self.slice_condition_orders(condition,low,high,yes==child,0) { return true; }
                 }
+            }
+            if node.kind==AstKind::WhileStmt && node.first_child!=0 && node.first_child<self.node_count {
+                let condition:usize=node.first_child;
+                let body:usize=unsafe{(*(self.nodes+condition)).next_sibling};
+                if body==child && self.slice_node_in_scope(second,body)
+                    && self.slice_condition_orders(condition,low,high,true,0) { return true; }
             }
             if node.kind==AstKind::Block && self.slice_node_in_scope(second,parent)
                 && self.slice_prior_guard(node.first_child,child,second,low,high) { return true; }
@@ -7130,6 +7213,10 @@ impl NativeOwnershipCheck {
         if (truth && op==110) || (!truth && op==111) {
             return self.slice_condition_orders(left,low,high,truth,depth+1)
                 || self.slice_condition_orders(right,low,high,truth,depth+1);
+        }
+        if (truth && op==111) || (!truth && op==110) {
+            return self.slice_condition_orders(left,low,high,truth,depth+1)
+                && self.slice_condition_orders(right,low,high,truth,depth+1);
         }
         let equal:bool=(truth && op==86) || (!truth && op==87);
         if equal || (truth && (op==88 || op==89)) || (!truth && (op==90 || op==91)) {

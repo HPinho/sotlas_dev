@@ -59,3 +59,88 @@ pub fn native_owned_buffer_close(buffer:sole NativeOwnedBuffer)->void {
     }
     unsafe { buffer_lengths[slot]=0; }
 }
+
+// A batch owns a run-time number of buffers from the same single-threaded
+// pool. Its scalar handle stays valid when moved into a using declaration.
+static mut batch_generations:[u64;2]=0;
+static mut batch_limits:[usize;2]=0;
+static mut batch_counts:[usize;2]=0;
+static mut batch_slots:[usize;8]=0;
+static mut batch_buffer_generations:[u64;8]=0;
+
+pub struct NativeOwnedBufferBatch { slot:usize; generation:u64; }
+pub enum NativeOwnedBufferBatchResult { Ok(NativeOwnedBufferBatch), Err(NativeBufferError) }
+
+pub fn native_owned_buffer_batch_open(limit:usize)->NativeOwnedBufferBatchResult {
+    if limit==0 || limit>4 { return NativeOwnedBufferBatchResult::Err(NativeBufferError::Size); }
+    let mut slot:usize=0;
+    while slot<2 {
+        let generation:u64=unsafe{batch_generations[slot]};
+        if unsafe{batch_limits[slot]}==0 && generation<18446744073709551615 {
+            unsafe {
+                batch_generations[slot]=generation+1;
+                batch_limits[slot]=limit;
+                batch_counts[slot]=0;
+            }
+            return NativeOwnedBufferBatchResult::Ok(NativeOwnedBufferBatch{slot:slot,generation:generation+1});
+        }
+        slot+=1;
+    }
+    return NativeOwnedBufferBatchResult::Err(NativeBufferError::Exhausted);
+}
+
+fn native_owned_buffer_batch_live(batch:direct NativeOwnedBufferBatch)->bool {
+    if batch.slot>=2 || batch.generation==0 { return false; }
+    return unsafe{batch_limits[batch.slot]}!=0 && unsafe{batch_generations[batch.slot]}==batch.generation;
+}
+
+pub fn native_owned_buffer_batch_append(batch:direct NativeOwnedBufferBatch,length:usize)->bool {
+    if !native_owned_buffer_batch_live(batch) { return false; }
+    let slot:usize=batch.slot;
+    let count:usize=unsafe{batch_counts[slot]};
+    if count>=unsafe{batch_limits[slot]} { return false; }
+    match native_owned_buffer_open(length) {
+        NativeBufferResult::Err(error) => { return false; },
+        NativeBufferResult::Ok(buffer) => {
+            let entry:usize=slot*4+count;
+            unsafe {
+                batch_slots[entry]=buffer.slot;
+                batch_buffer_generations[entry]=buffer.generation;
+                batch_counts[slot]=count+1;
+            }
+            return true;
+        },
+    }
+}
+
+fn native_owned_buffer_batch_item(batch:direct NativeOwnedBufferBatch,index:usize)->NativeOwnedBuffer {
+    if !native_owned_buffer_batch_live(batch) || index>=unsafe{batch_counts[batch.slot]} {
+        return NativeOwnedBuffer{slot:0,generation:0,length:0};
+    }
+    let entry:usize=batch.slot*4+index;
+    let slot:usize=unsafe{batch_slots[entry]};
+    return NativeOwnedBuffer{slot:slot,generation:unsafe{batch_buffer_generations[entry]},
+        length:unsafe{buffer_lengths[slot]}};
+}
+
+pub fn native_owned_buffer_batch_write(batch:direct NativeOwnedBufferBatch,index:usize,offset:usize,byte:u8)->bool {
+    let buffer:NativeOwnedBuffer=native_owned_buffer_batch_item(batch,index);
+    return native_owned_buffer_write(buffer,offset,byte);
+}
+
+pub fn native_owned_buffer_batch_read(batch:direct NativeOwnedBufferBatch,index:usize,offset:usize)->NativeBufferRead {
+    let buffer:NativeOwnedBuffer=native_owned_buffer_batch_item(batch,index);
+    return native_owned_buffer_read(buffer,offset);
+}
+
+pub fn native_owned_buffer_batch_close(batch:sole NativeOwnedBufferBatch)->void {
+    if !native_owned_buffer_batch_live(batch) { return; }
+    let mut count:usize=unsafe{batch_counts[batch.slot]};
+    while count!=0 {
+        count-=1;
+        let buffer:sole NativeOwnedBuffer=native_owned_buffer_batch_item(batch,count);
+        native_owned_buffer_close(buffer);
+        unsafe { batch_counts[batch.slot]=count; }
+    }
+    unsafe { batch_limits[batch.slot]=0; }
+}

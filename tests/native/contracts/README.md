@@ -207,5 +207,7 @@ reverse, exactly-once per-element cleanup on return and error propagation.
 Negative cases reject invalid escapes, conflicting loans, resource copies
 and mutation through a read-only resource view. Nested cleanup checks reverse
 order and the dynamic drain checks invalidated views, cleared storage and
-heap release. Conditional proofs cover alternate and terminating branches.
-The suite has 455 contracts.
+heap release. Dynamic buffer batches are reclaimed on return and error
+propagation. Alias tests cover mixed permission results, common guard facts
+inside loops and calls that preserve the bounds of the passed view.
+The suite has 461 contracts.

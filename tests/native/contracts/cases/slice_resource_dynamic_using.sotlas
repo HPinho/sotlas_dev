@@ -1,0 +1,52 @@
+module slice_resource_dynamic_using;
+import sotlas::runtime::owned_buffer::*;
+
+fn done()->NativeBufferResult { return NativeBufferResult::Err(NativeBufferError::Size); }
+fn nested(limit:usize,early:bool)->NativeBufferResult {
+    using native_owned_buffer_batch_close let batch:sole NativeOwnedBufferBatch=native_owned_buffer_batch_open(limit)?;
+    if !native_owned_buffer_batch_append(batch,3) || !native_owned_buffer_batch_write(batch,0,2,42) {
+        return NativeBufferResult::Err(NativeBufferError::Exhausted);
+    }
+    if early { return NativeBufferResult::Err(NativeBufferError::Size); }
+    if !native_owned_buffer_batch_append(batch,31) { return NativeBufferResult::Err(NativeBufferError::Exhausted); }
+    let ignored:NativeOwnedBuffer=done()?;
+    return NativeBufferResult::Ok(ignored);
+}
+fn check(early:bool)->u32 {
+    match nested(2,early) {
+        NativeBufferResult::Ok(value) => { return 1; },
+        NativeBufferResult::Err(error) => {
+            match error {
+                NativeBufferError::Size => { return 0; },
+                NativeBufferError::Exhausted => { return 2; },
+            }
+        },
+    }
+}
+fn recycle()->NativeBufferResult {
+    using native_owned_buffer_batch_close let batch:sole NativeOwnedBufferBatch=native_owned_buffer_batch_open(4)?;
+    let mut count:usize=0;
+    while count<4 {
+        if !native_owned_buffer_batch_append(batch,3) { return NativeBufferResult::Err(NativeBufferError::Exhausted); }
+        let read:NativeBufferRead=native_owned_buffer_batch_read(batch,count,2);
+        match read {
+            NativeBufferRead::Value(byte) => { if byte!=0 { return NativeBufferResult::Err(NativeBufferError::Exhausted); } },
+            NativeBufferRead::Invalid => { return NativeBufferResult::Err(NativeBufferError::Exhausted); },
+        }
+        count+=1;
+    }
+    if native_owned_buffer_batch_append(batch,1) { return NativeBufferResult::Err(NativeBufferError::Exhausted); }
+    return NativeBufferResult::Err(NativeBufferError::Size);
+}
+pub fn main_entry()->u32 {
+    if check(true)!=0 || check(false)!=0 { return 1; }
+    match recycle() {
+        NativeBufferResult::Ok(value) => { return 2; },
+        NativeBufferResult::Err(error) => {
+            match error {
+                NativeBufferError::Size => { return 0; },
+                NativeBufferError::Exhausted => { return 3; },
+            }
+        },
+    }
+}

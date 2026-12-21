@@ -1,0 +1,18 @@
+module slice_loans_call_loop;
+fn identity(view:&mut [u32])->&mut [u32] { return view; }
+fn add(a:&mut [u32],b:&mut [u32])->void { a[0]+=10; b[0]+=10; }
+fn process(data:&mut [u32],a:usize,b:usize,choose:bool)->void {
+    let mut turn:u32=0;
+    while turn<2 && ((a<=b && choose) || (b>=a && !choose)) {
+        turn+=1;
+        add(identity(data[..a]),identity(data[b..]));
+    }
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,17,1];
+    process(data,1,2,true);
+    if data[0]+data[2]!=42 || data[1]!=17 { return 1; }
+    process(data,2,1,false);
+    if data[0]+data[2]!=42 { return 2; }
+    return 0;
+}

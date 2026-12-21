@@ -3504,9 +3504,9 @@ impl ScalarLowering {
         if code==0 { code=sem.slice_abi_carrier_code(self.nodes,self.node_count,typ,self.source,self.source_len); }
         if code==0 { return 0; }
         let mut next:usize=self.slice_abi_hex(destination,cursor,code,2);
-        if next==0 || (code!=97 && code!=129 && code!=161 && code!=162) { return next; }
+        if next==0 || (code!=97 && code!=129 && code!=161 && code!=162 && code!=163) { return next; }
         let mut record_node:usize=0;
-        if code==161 || code==162 {
+        if code==161 || code==162 || code==163 {
             record_node=sem.native_try_named_record(self.nodes,self.node_count,typ,typ,self.source,self.source_len);
         } else {
             let element:u32=sem.slice_scalar_type(self.nodes,self.node_count,typ,self.source,self.source_len,false);
