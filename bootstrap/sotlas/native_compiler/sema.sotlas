@@ -542,6 +542,11 @@ impl Sema {
         if callee.kind != AstKind::ExprFieldAccess { return 0; }
         let record_index: usize = self.find_struct_for_receiver(nodes, count, callee.first_child, source, length);
         if record_index == 0 || record_index >= count { return 0; }
+        return self.ownership_record_method(nodes,count,record_index,module_index,callee,source,length);
+    }
+
+    pub fn ownership_record_method(self:&Self,nodes:*const AstNode,count:usize,record_index:usize,
+        module_index:usize,callee:AstNode,source:*const u8,length:usize)->usize {
         let record: AstNode = unsafe { *(nodes + record_index) };
         let mut declaration: usize = unsafe { (*(nodes + module_index)).first_child };
         let mut found: usize = 0;
@@ -934,6 +939,10 @@ impl Sema {
             }
             if self.heap_drop_call(nodes,node_count,node_index,source,source_len) {
                 if self.heap_drop_destructor(nodes,node_count,node_index,source,source_len)==0 { return self.reject_node(node); }
+                node_index+=1;
+                continue;
+            }
+            if self.owned_tree_method_root(nodes,node_count,node_index,source,source_len)!=0 {
                 node_index+=1;
                 continue;
             }
@@ -5736,9 +5745,108 @@ impl Sema {
             || unsafe{(*(nodes+typ.next_sibling)).kind}!=AstKind::ExprStructLiteral { return 0; }
         let registration:AstNode=unsafe{*(nodes+local.next_sibling)};
         if registration.kind!=AstKind::DeferStmt || registration.int_value!=1
-            || self.element_cleanup_count(nodes,count,registration.first_child,source,length)!=1 { return 0; }
-        if !self.owned_tree_literal_total(nodes,count,typ.next_sibling,0) { return 0; }
+            || (self.element_cleanup_count(nodes,count,registration.first_child,source,length)!=1
+                && self.owned_tree_method_root(nodes,count,registration.first_child,source,length)==0) { return 0; }
+        if !self.owned_tree_literal_total(nodes,count,typ.next_sibling,0)
+            && !self.fallible_owned_tree_literal(nodes,count,typ.next_sibling,source,length,0) { return 0; }
         return typ.next_sibling;
+    }
+
+    // Fallible acquisition starts with no preexisting owners to orphan on error.
+    // Declaration order makes rollback agree with the final destruction order.
+    pub fn fallible_owned_tree_literal(self:&Self,nodes:*const AstNode,count:usize,literal:usize,
+        source:*const u8,length:usize,depth:usize)->bool {
+        if literal==0 || literal>=count || depth>=32 { return false; }
+        let node:AstNode=unsafe{*(nodes+literal)};
+        let record:usize=self.find_module_struct(nodes,count,literal,source,length);
+        if node.kind!=AstKind::ExprStructLiteral || record==0 { return false; }
+        let mut field:usize=unsafe{(*(nodes+record)).first_child};
+        let mut init:usize=node.first_child;
+        while init!=0 && init<count && field!=0 && field<count {
+            let member:AstNode=unsafe{*(nodes+field)};
+            let value:AstNode=unsafe{*(nodes+init)};
+            let typ:usize=member.first_child;
+            let expr:usize=value.first_child;
+            if value.kind!=AstKind::StructFieldInit || typ==0 || typ>=count || expr==0 || expr>=count
+                || !self.same_source_text(source,length,member,value) { return false; }
+            let nested:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+            if unsafe{(*(nodes+typ)).int_value}==1 {
+                if unsafe{(*(nodes+expr)).kind}!=AstKind::TryExpr { return false; }
+            } else if self.owned_cleanup_leaf(nodes,count,nested,source,length,0)!=0 {
+                if !self.fallible_owned_tree_literal(nodes,count,expr,source,length,depth+1) { return false; }
+            } else if !self.owned_tree_literal_total(nodes,count,expr,depth+1) { return false; }
+            field=member.next_sibling;
+            init=value.next_sibling;
+        }
+        return init==0 && field==0;
+    }
+
+    pub fn owned_tree_method_root(self:&Self,nodes:*const AstNode,count:usize,call:usize,
+        source:*const u8,length:usize)->usize {
+        if call==0 || call>=count { return 0; }
+        let expression:AstNode=unsafe{*(nodes+call)};
+        if expression.kind!=AstKind::ExprCall || expression.parent==0 || expression.parent>=count
+            || expression.first_child==0 || expression.first_child>=count { return 0; }
+        let context:AstNode=unsafe{*(nodes+expression.parent)};
+        let selector:AstNode=unsafe{*(nodes+expression.first_child)};
+        if context.kind!=AstKind::DeferStmt || context.int_value!=1 || selector.kind!=AstKind::ExprFieldAccess
+            || selector.next_sibling!=0 || selector.first_child==0 || selector.first_child>=count { return 0; }
+        let binding:usize=self.find_visible_binding(nodes,count,selector.first_child,source,length);
+        let typ:usize=self.binding_type_ref(nodes,count,binding);
+        if typ==0 || typ>=count || unsafe{(*(nodes+typ)).int_value}!=1 { return 0; }
+        let declared:AstNode=unsafe{*(nodes+typ)};
+        if native_array_count_context(nodes,count,source,length,declared.str_offset,declared.str_len)!=0 { return 0; }
+        let record:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+        let module_index:usize=self.find_enclosing_module(nodes,count,call);
+        if record==0 || module_index==0 || module_index>=count
+            || self.ownership_called_function(nodes,count,call,source,length)!=0
+            || self.owned_cleanup_leaf(nodes,count,record,source,length,0)==0
+            || !self.owned_tree_method_shape(nodes,count,record,module_index,selector,source,length,0) { return 0; }
+        return record;
+    }
+
+    pub fn owned_tree_method_destructor(self:&Self,nodes:*const AstNode,count:usize,record:usize,
+        module_index:usize,selector:AstNode,source:*const u8,length:usize)->usize {
+        let function:usize=self.ownership_record_method(nodes,count,record,module_index,selector,source,length);
+        if function==0 { return 0; }
+        let declaration:AstNode=unsafe{*(nodes+function)};
+        if declaration.int_value!=0 || declaration.first_child==0 || declaration.first_child>=count { return 0; }
+        let parameter:AstNode=unsafe{*(nodes+declaration.first_child)};
+        if parameter.kind!=AstKind::ParamDecl || parameter.first_child==0 || parameter.first_child>=count
+            || parameter.next_sibling==0 || parameter.next_sibling>=count { return 0; }
+        let receiver:AstNode=unsafe{*(nodes+parameter.first_child)};
+        let result:AstNode=unsafe{*(nodes+parameter.next_sibling)};
+        if receiver.int_value!=1 || (!self.source_slice_equals(source,length,receiver.str_offset,receiver.str_len,"Self",4)
+            && self.cleanup_storage_record(nodes,count,parameter.first_child,source,length)!=record)
+            || result.kind!=AstKind::TypeRef || result.int_value!=0
+            || !self.source_slice_equals(source,length,result.str_offset,result.str_len,"void",4)
+            || result.next_sibling==0 || result.next_sibling>=count
+            || unsafe{(*(nodes+result.next_sibling)).kind}!=AstKind::Block { return 0; }
+        return function;
+    }
+
+    pub fn owned_tree_method_shape(self:&Self,nodes:*const AstNode,count:usize,record:usize,module_index:usize,
+        selector:AstNode,source:*const u8,length:usize,depth:usize)->bool {
+        if record>=count || depth>=32 { return false; }
+        let mut field:usize=unsafe{(*(nodes+record)).first_child};
+        while field!=0 && field<count {
+            let member:AstNode=unsafe{*(nodes+field)};
+            let typ:usize=member.first_child;
+            if typ==0 || typ>=count { return false; }
+            let declared:AstNode=unsafe{*(nodes+typ)};
+            let nested:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+            if declared.int_value==1 {
+                if nested==0 || native_array_count_context(nodes,count,source,length,declared.str_offset,declared.str_len)!=0
+                    || !self.ownership_pod_type(nodes,count,typ,source,length,0)
+                    || self.owned_tree_method_destructor(nodes,count,nested,module_index,selector,source,length)==0 { return false; }
+            } else if nested!=0 && self.owned_cleanup_leaf(nodes,count,nested,source,length,0)!=0 {
+                if declared.int_value!=0
+                    || native_array_count_context(nodes,count,source,length,declared.str_offset,declared.str_len)!=0
+                    || !self.owned_tree_method_shape(nodes,count,nested,module_index,selector,source,length,depth+1) { return false; }
+            } else if !self.ownership_pod_type(nodes,count,typ,source,length,0) { return false; }
+            field=member.next_sibling;
+        }
+        return field==0;
     }
 
     // No effectful initializer may run after an earlier field is consumed
@@ -8210,6 +8318,11 @@ impl NativeOwnershipCheck {
                 let field_type:usize=unsafe{(*(self.nodes+field)).first_child};
                 if field_type!=0 && unsafe{(*(self.nodes+field_type)).int_value}==1 {
                     let source_index:usize=node.first_child;
+                    if source_index!=0 && source_index<self.node_count
+                        && unsafe{(*(self.nodes+source_index)).kind}==AstKind::TryExpr
+                        && sem.owned_tree_literal_context(self.nodes,self.node_count,node.parent,self.source,self.source_len) {
+                        return self.expression(source_index,false,depth+1);
+                    }
                     if source_index==0 || source_index>=self.node_count
                         || unsafe{(*(self.nodes+source_index)).kind}!=AstKind::ExprIdent
                         || self.expression_domain(source_index)!=1 { return self.fail(node_index); }
@@ -8302,14 +8415,16 @@ impl NativeOwnershipCheck {
         if callee_node.kind == AstKind::ExprFieldAccess { argument=callee_node.first_child; }
         let owner: usize = self.slot(argument);
         if owner >= self.count || self.domains[owner] != 1 || self.states[owner] != 1
-            || self.deferred[owner] != 0 || !self.deferred_void_cleanup(call) { return self.fail_reason(call,5); }
+            || self.deferred[owner] != 0 { return self.fail_reason(call,5); }
         let sem:Sema=Sema::new();
-        if sem.element_cleanup_count(self.nodes,self.node_count,call,self.source,self.source_len)!=0 {
+        if sem.element_cleanup_count(self.nodes,self.node_count,call,self.source,self.source_len)!=0
+            || sem.owned_tree_method_root(self.nodes,self.node_count,call,self.source,self.source_len)!=0 {
             // Distinguish an element reservation from ordinary deferred
             // borrowing so indexing cannot consume a reserved element.
             self.deferred[owner]=2;
             return true;
         }
+        if !self.deferred_void_cleanup(call) { return self.fail_reason(call,5); }
         if !self.expression(call,false,0) { return false; }
         if self.states[owner] != 2 { return self.fail_reason(call,5); }
         // The scheduled call is the sole consumer. Until exit, the binding

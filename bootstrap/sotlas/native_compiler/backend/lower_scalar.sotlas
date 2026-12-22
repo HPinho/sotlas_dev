@@ -131,6 +131,8 @@ pub struct ScalarLowering {
     pub constant_depth: usize;
     pub defer_nodes: [usize;128];
     pub defer_locals: [usize;128];
+    pub defer_acquired_addresses: [u32;128];
+    pub defer_acquired_fields: [usize;128];
     pub defer_count: usize;
     pub loop_defer_base: usize;
 }
@@ -1250,6 +1252,7 @@ impl ScalarLowering {
             constant_validation_only: false,
             constant_depth: 0,
             defer_nodes: [0;128], defer_locals: [0;128],
+            defer_acquired_addresses: [0;128], defer_acquired_fields: [0;128],
             defer_count: 0, loop_defer_base: 0
         };
     }
@@ -5372,6 +5375,10 @@ impl ScalarLowering {
                         );
                         if source_address == 0 || !self.cfg_copy_fields(ptr_value, source_address,
                             self.field_struct_ids[f_idx], f_offset, 0, init_index, 0) { return 0; }
+                        if init_kind==AstKind::TryExpr && self.field_type_refs[f_idx]!=0
+                            && unsafe{(*(self.nodes+self.field_type_refs[f_idx])).int_value}==1 {
+                            if !self.cfg_register_acquired(expression_index,source_address,f_idx) { return 0; }
+                        }
                         init_index = init_node.next_sibling;
                         continue;
                     }
@@ -9400,7 +9407,9 @@ impl ScalarLowering {
                     if typ == TargetTypeTag::Invalid { typ = self.range_literal_context(index,first_parameter,parameter_count); }
                     if typ == TargetTypeTag::Invalid { typ = TargetTypeTag::U32; }
                 }
+                let before:usize=self.defer_count;
                 value = self.lower_expression(value_index, typ, first_parameter, parameter_count);
+                self.defer_count=before;
             }
             if value == 0 { return self.reject(index); }
             if struct_id != 0 && (value_node.kind == AstKind::ExprIdent || value_node.kind == AstKind::ExprFieldAccess || value_node.kind == AstKind::ExprIndex
@@ -9682,6 +9691,70 @@ impl ScalarLowering {
         return true;
     }
 
+    pub fn cfg_destroy_owned_methods(mut self:&mut Self,address:u32,record:u32,call:usize,depth:usize)->bool {
+        if address==0 || record==0 || record as usize>self.struct_count || depth>=32 { return false; }
+        let sem:Sema=Sema::new();
+        let start:usize=self.struct_field_starts[record as usize-1] as usize;
+        let mut field:usize=start+self.struct_field_counts[record as usize-1] as usize;
+        while field>start {
+            field-=1;
+            let nested:u32=self.field_struct_ids[field];
+            if nested==0 { continue; }
+            let typ:usize=self.field_type_refs[field];
+            let nominal:usize=sem.cleanup_storage_record(self.nodes,self.node_count,typ,self.source,self.source_len);
+            if nominal==0 { return false; }
+            let declared:AstNode=unsafe{*(self.nodes+typ)};
+            if declared.int_value==1 {
+                let place:u32=self.payload_address(address,self.field_offsets[field],call);
+                if !self.cfg_destroy_owned_method(place,nested,nominal,call) { return false; }
+            } else if sem.owned_cleanup_leaf(self.nodes,self.node_count,nominal,self.source,self.source_len,0)!=0 {
+                let place:u32=self.payload_address(address,self.field_offsets[field],call);
+                if !self.cfg_destroy_owned_methods(place,nested,call,depth+1) { return false; }
+            }
+        }
+        return true;
+    }
+
+    pub fn cfg_destroy_owned_method(mut self:&mut Self,address:u32,record:u32,nominal:usize,call:usize)->bool {
+        if address==0 || record==0 || record as usize>self.struct_count || nominal==0 { return false; }
+        let sem:Sema=Sema::new();
+        let module_index:usize=sem.find_enclosing_module(self.nodes,self.node_count,call);
+        let expression:AstNode=unsafe{*(self.nodes+call)};
+        let selector:AstNode=unsafe{*(self.nodes+expression.first_child)};
+        let destructor:usize=sem.owned_tree_method_destructor(self.nodes,self.node_count,nominal,
+            module_index,selector,self.source,self.source_len);
+        let copy:u32=self.allocate_struct(record,call);
+        if destructor==0 || copy==0 || !self.cfg_copy_fields(copy,address,record,0,0,call,0)
+            || !self.cfg_heap_drop_call(destructor,0,TargetTypeTag::Void,copy,0,0,call) { return false; }
+        let owner:AstNode=unsafe{*(self.nodes+nominal)};
+        let method:AstNode=unsafe{*(self.nodes+destructor)};
+        let symbol:TargetSourceSlice=self.append_mangled_name(owner.str_offset,owner.str_len,method.str_offset,method.str_len);
+        unsafe{(*(self.instructions+self.instruction_count-1)).symbol=symbol;}
+        return true;
+    }
+
+    pub fn cfg_register_acquired(mut self:&mut Self,literal:usize,address:u32,field:usize)->bool {
+        if self.defer_count>=128 { return false; }
+        let mut parent:usize=unsafe{(*(self.nodes+literal)).parent};
+        while parent!=0 && parent<self.node_count {
+            let node:AstNode=unsafe{*(self.nodes+parent)};
+            if node.kind==AstKind::LetStmt {
+                if node.next_sibling==0 || node.next_sibling>=self.node_count { return false; }
+                let registration:AstNode=unsafe{*(self.nodes+node.next_sibling)};
+                if registration.kind!=AstKind::DeferStmt || registration.int_value!=1 { return false; }
+                let slot:usize=self.defer_count;
+                self.defer_nodes[slot]=registration.first_child;
+                self.defer_locals[slot]=self.local_count;
+                self.defer_acquired_addresses[slot]=address;
+                self.defer_acquired_fields[slot]=field;
+                self.defer_count+=1;
+                return true;
+            }
+            parent=node.parent;
+        }
+        return false;
+    }
+
     pub fn cfg_destroy_nested_array(mut self:&mut Self,array:u32,record:u32,count:usize,leaf:u32,
         declaration:usize,call:usize,depth:usize)->bool {
         if record==0 || record as usize>self.struct_count || depth>=32 { return false; }
@@ -9819,10 +9892,28 @@ impl ScalarLowering {
             let sem:Sema=Sema::new();
             let elements:usize=sem.element_cleanup_count(self.nodes,self.node_count,payload,self.source,self.source_len);
             let destructor:usize=sem.heap_drop_destructor(self.nodes,self.node_count,payload,self.source,self.source_len);
-            if destructor!=0 {
+            if self.defer_acquired_addresses[cursor]!=0 {
+                let address:u32=self.defer_acquired_addresses[cursor];
+                let field:usize=self.defer_acquired_fields[cursor];
+                let record:u32=self.field_struct_ids[field];
+                if elements!=0 {
+                    let declaration:usize=self.cfg_call_declaration(payload,0);
+                    valid=declaration!=0 && self.cfg_destroy_nested_record(address,record,record,declaration,payload,0);
+                } else {
+                    let nominal:usize=sem.cleanup_storage_record(self.nodes,self.node_count,self.field_type_refs[field],
+                        self.source,self.source_len);
+                    valid=self.cfg_destroy_owned_method(address,record,nominal,payload);
+                }
+            } else if destructor!=0 {
                 valid=self.cfg_destroy_heap_elements(payload,destructor,first_parameter,parameter_count);
             } else if elements!=0 {
                 valid=self.cfg_destroy_array_elements(payload,elements);
+            } else if sem.owned_tree_method_root(self.nodes,self.node_count,payload,self.source,self.source_len)!=0 {
+                let callee:AstNode=unsafe{*(self.nodes+node.first_child)};
+                let receiver:AstNode=unsafe{*(self.nodes+callee.first_child)};
+                let local:usize=self.cfg_find_local(receiver.str_offset,receiver.str_len);
+                valid=local<self.local_count
+                    && self.cfg_destroy_owned_methods(self.local_value_ids[local],self.local_struct_ids[local],payload,0);
             } else if node.kind==AstKind::Block && node.int_value==3 {
                 valid=self.cfg_parallel_assignment(payload,first_parameter,parameter_count);
             } else if node.kind == AstKind::Block || node.kind == AstKind::UnsafeBlock {
@@ -11367,6 +11458,8 @@ impl ScalarLowering {
                     && action.kind != AstKind::AssignStmt && action.kind != AstKind::ExprCall { return self.reject(index); }
                 self.defer_nodes[self.defer_count] = payload;
                 self.defer_locals[self.defer_count] = self.local_count;
+                self.defer_acquired_addresses[self.defer_count]=0;
+                self.defer_acquired_fields[self.defer_count]=0;
                 self.defer_count = self.defer_count + 1;
             } else if stmt.kind == AstKind::MatchYield {
                 if stmt.next_sibling != 0 || !self.cfg_match_yield(stmt.first_child,first_parameter,parameter_count) { return self.reject(index); }

@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1523](https://github.com/HPinho/sotlas_dev/actions/runs/50881293055)
-passed for `d3d9ccf306a0acf2fb39ab5fb8e64f6a1bd236dd`.
+[CI #1525](https://github.com/HPinho/sotlas_dev/actions/runs/51013032119)
+passed for `74e397baa0ba50b47db7bda55e8e21b692f4e829`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -189,11 +189,13 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Versioned layout and caller-owned return storage for records carrying shared or exclusive scalar slices across separate modules.
      - [x] Read-only resource element views and automatic per-element execution of a `using` destructor on normal scope exit and error propagation.
      - [x] Destruction of matching resource leaves in nested records and fixed arrays, plus explicit draining of dynamic vector storage.
+     - [x] Lexical owned records may select consuming cleanup methods by leaf type. Every explicit `sole` leaf must provide the selected method with a consuming receiver and a void result.
+     - [x] Fallible construction of lexical owned records rolls back the leaves already acquired on a propagated error. This form acquires every owned leaf with `?` in field declaration order. Completed construction uses the ordinary `using` cleanup.
      - [x] Mixed shared and exclusive record returns, including separate modules, with loans retained by permission.
      - [x] Automatic typed cleanup of variable-length buffer batches in the native pool.
      - [x] Deferred typed element destructor dispatch for heap-backed vectors of pointer-free records.
      - [x] Scoped nested ownership with explicit `sole` fields. A fresh record registered by `using` consumes its incoming owners and destroys the matching leaves in reverse declaration order on scope exit or propagated error.
-     - [ ] Safe heap storage of records with nested ownership, heterogeneous drop trees, and partial initialization cleanup.
+     - [ ] Safe heap storage of records with nested ownership, including heterogeneous destruction and rollback during initialization in heap storage.
 
 ### Remaining priorities
 

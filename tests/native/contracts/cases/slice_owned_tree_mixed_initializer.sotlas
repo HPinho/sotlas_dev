@@ -1,0 +1,16 @@
+module slice_owned_tree_mixed_initializer;
+
+struct Handle { pub id:u32; }
+struct Tree { pub head:sole Handle; pub tail:sole Handle; }
+enum Acquisition { Ok(Handle), Err(u32) }
+enum Outcome { Ok, Err(u32) }
+
+fn release(handle:sole Handle)->void {}
+fn acquire()->Acquisition { return Acquisition::Err(1); }
+fn work()->Outcome {
+    let head:sole Handle=Handle{id:1};
+    using release let tree:sole Tree=Tree{head:head,tail:acquire()?};
+    return Outcome::Ok;
+}
+
+pub fn main_entry()->u32 { return 0; }

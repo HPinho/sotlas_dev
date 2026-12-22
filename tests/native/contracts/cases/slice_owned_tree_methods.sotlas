@@ -1,0 +1,87 @@
+module slice_owned_tree_methods;
+
+static mut order:u32=0;
+struct First { pub id:u32; }
+struct Second { pub id:u32; }
+struct Branch { pub child:sole Second; }
+struct Tree { pub head:sole First; pub branch:Branch; }
+
+impl First {
+    fn close(self:sole Self)->void { unsafe { order=order*10+self.id; } }
+}
+impl Second {
+    fn close(self:sole Self)->void { unsafe { order=order*10+self.id+5; } }
+}
+
+enum Outcome { Ok, Err(u32) }
+enum FirstResult { Ok(First), Err(u32) }
+enum SecondResult { Ok(Second), Err(u32) }
+
+fn acquire_first(fail:bool)->FirstResult {
+    if fail { return FirstResult::Err(8); }
+    return FirstResult::Ok(First{id:3});
+}
+fn acquire_second(fail:bool)->SecondResult {
+    if fail { return SecondResult::Err(9); }
+    return SecondResult::Ok(Second{id:4});
+}
+fn acquire_tree(first_fails:bool,second_fails:bool)->Outcome {
+    using .close let tree:sole Tree=Tree{
+        head:acquire_first(first_fails)?,
+        branch:Branch{child:acquire_second(second_fails)?}
+    };
+    return Outcome::Ok;
+}
+
+struct Pair { pub first:sole First; pub second:sole First; }
+fn release(item:sole First)->void { unsafe { order=order*10+item.id; } }
+fn acquire_pair()->Outcome {
+    using release let pair:sole Pair=Pair{first:acquire_first(false)?,second:acquire_first(true)?};
+    return Outcome::Ok;
+}
+
+fn step(fail:bool)->Outcome {
+    if fail { return Outcome::Err(7); }
+    return Outcome::Ok;
+}
+fn work(fail:bool)->Outcome {
+    let head:sole First=First{id:1};
+    let child:sole Second=Second{id:2};
+    using .close let tree:sole Tree=Tree{head:head,branch:Branch{child:child}};
+    step(fail)?;
+    return Outcome::Ok;
+}
+pub fn main_entry()->u32 {
+    match work(false) {
+        Outcome::Ok => {},
+        Outcome::Err(code) => { return 1; },
+    }
+    if unsafe{order}!=71 { return 2; }
+    match work(true) {
+        Outcome::Ok => { return 3; },
+        Outcome::Err(code) => { if code!=7 { return 4; } },
+    }
+    if unsafe{order}!=7171 { return 5; }
+    unsafe { order=0; }
+    match acquire_tree(true,false) {
+        Outcome::Ok => { return 6; },
+        Outcome::Err(code) => { if code!=8 { return 7; } },
+    }
+    if unsafe{order}!=0 { return 8; }
+    match acquire_tree(false,true) {
+        Outcome::Ok => { return 9; },
+        Outcome::Err(code) => { if code!=9 { return 10; } },
+    }
+    if unsafe{order}!=3 { return 11; }
+    match acquire_tree(false,false) {
+        Outcome::Ok => {},
+        Outcome::Err(code) => { return 12; },
+    }
+    if unsafe{order}!=393 { return 13; }
+    match acquire_pair() {
+        Outcome::Ok => { return 14; },
+        Outcome::Err(code) => { if code!=8 { return 15; } },
+    }
+    if unsafe{order}!=3933 { return 16; }
+    return 0;
+}

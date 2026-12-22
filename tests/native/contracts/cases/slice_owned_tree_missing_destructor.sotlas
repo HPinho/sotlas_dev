@@ -1,0 +1,19 @@
+module slice_owned_tree_missing_destructor;
+
+struct First { pub id:u32; }
+struct Second { pub id:u32; }
+struct Tree { pub head:sole First; pub tail:sole Second; }
+
+impl First {
+    fn close(self:sole Self)->void {}
+}
+impl Second {
+    fn close(self:whisper Self)->void {}
+}
+
+pub fn main_entry()->u32 {
+    let head:sole First=First{id:1};
+    let tail:sole Second=Second{id:2};
+    using .close let tree:sole Tree=Tree{head:head,tail:tail};
+    return 0;
+}

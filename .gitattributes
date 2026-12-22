@@ -7,3 +7,7 @@
 # Native Sotlas test recognition is provided by the Actions job and reports.
 *.sotlas linguist-language=Rust linguist-detectable=true
 *.sth    linguist-language=C    linguist-detectable=true
+
+# Keep bootstrap input byte counts consistent across hosts.
+bootstrap/sotlas/native_compiler/**/*.sotlas text eol=lf
+bootstrap/sotlas/native_driver/*.sotlas text eol=lf
