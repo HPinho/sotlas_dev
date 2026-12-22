@@ -9697,7 +9697,7 @@ impl ScalarLowering {
         let start:usize=self.struct_field_starts[record as usize-1] as usize;
         let mut field:usize=start+self.struct_field_counts[record as usize-1] as usize;
         while field>start {
-            field-=1;
+            field = field - 1;
             let nested:u32=self.field_struct_ids[field];
             if nested==0 { continue; }
             let typ:usize=self.field_type_refs[field];
@@ -9747,7 +9747,7 @@ impl ScalarLowering {
                 self.defer_locals[slot]=self.local_count;
                 self.defer_acquired_addresses[slot]=address;
                 self.defer_acquired_fields[slot]=field;
-                self.defer_count+=1;
+                self.defer_count = self.defer_count + 1;
                 return true;
             }
             parent=node.parent;

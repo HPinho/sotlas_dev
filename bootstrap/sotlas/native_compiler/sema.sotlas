@@ -943,7 +943,7 @@ impl Sema {
                 continue;
             }
             if self.owned_tree_method_root(nodes,node_count,node_index,source,source_len)!=0 {
-                node_index+=1;
+                node_index = node_index + 1;
                 continue;
             }
             if node.kind == AstKind::ExprCall
