@@ -1,0 +1,10 @@
+module slice_checked_call_overlap;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+fn check(data:&mut [u32],end:usize,start:usize)->void {
+    checked_slice_call(write(data[..end],data[start..]));
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,2,3];
+    check(data,2,1);
+    return 0;
+}

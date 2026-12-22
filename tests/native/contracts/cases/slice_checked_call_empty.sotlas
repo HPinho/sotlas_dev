@@ -1,0 +1,11 @@
+module slice_checked_call_empty;
+fn store(empty:&[u32],values:&mut [u32])->void {
+    if empty.length==0 { values[0]=42; }
+}
+pub fn main_entry()->u32 {
+    let mut data:[u32;2]=[1,2];
+    let middle:usize=1;
+    checked_slice_call(store(data[middle..middle],data[..]));
+    if data[0]!=42 || data[1]!=2 { return 1; }
+    return 0;
+}

@@ -5862,6 +5862,10 @@ impl ScalarLowering {
             return false;
         }
 
+        let sem:Sema=Sema::new();
+        if sem.checked_slice_target(self.nodes,self.node_count,expression.parent,self.source,self.source_len)==expression_index
+            && !self.cfg_checked_slice_arguments(callee_decl,callee.next_sibling,argument_count,
+                unsafe{argument_values as *const u32},expression_index) { return false; }
         let first_operand: u32 = self.operand_count as u32;
         let mut published_argument: u32 = 0;
         while published_argument < argument_count {
@@ -5894,6 +5898,74 @@ impl ScalarLowering {
         call.flags = TARGET_CALL_CAPABILITIES_TYPED;
         call.immediate_bits = capabilities;
         unsafe { *(self.instructions + call_index) = call; }
+        return true;
+    }
+
+    pub fn cfg_checked_slice_arguments(mut self:&mut Self,function:usize,first:usize,count:u32,
+        values:*const u32,node:usize)->bool {
+        let sem:Sema=Sema::new();
+        let mut starts:[u32;24]=0;
+        let mut ends:[u32;24]=0;
+        let mut lengths:[u32;24]=0;
+        let mut exclusive:[u8;24]=0;
+        let mut argument:usize=first;
+        let mut parameter:usize=unsafe{(*(self.nodes+function)).first_child};
+        let mut ordinal:usize=0;
+        while ordinal<count as usize {
+            if argument==0 || argument>=self.node_count || parameter==0 || parameter>=self.node_count { return false; }
+            let stride:u32=self.slice_element_stride(argument);
+            let descriptor:u32=unsafe{*(values+ordinal)};
+            if descriptor==0 || stride==0 { return false; }
+            let length:u32=self.query_length(descriptor,node);
+            let bytes:u32=self.cfg_payload_load(descriptor,TargetTypeTag::Pointer,node);
+            let address:u32=self.append_value(TargetTypeTag::U64,0,0);
+            let operand:u32=self.operand_count as u32;
+            if bytes==0 || address==0 || !self.append_operand(bytes)
+                || !self.append_instruction(TargetOpcode::PointerCast,address,TargetTypeTag::U64,operand,1,node) { return false; }
+            let maximum:usize=18446744073709551615;
+            let limit:u32=self.byte_view_count(maximum/(stride as usize),node);
+            if !self.byte_slice_bound(length,limit,node) { return false; }
+            let factor:u32=self.byte_view_count(stride as usize,node);
+            let width:u32=self.lower_arithmetic_values(82,TargetTypeTag::U64,length,factor,node);
+            let end:u32=self.lower_arithmetic_values(80,TargetTypeTag::U64,address,width,node);
+            if !self.byte_slice_bound(address,end,node) { return false; }
+            starts[ordinal]=address;
+            ends[ordinal]=end;
+            lengths[ordinal]=length;
+            let typ:usize=unsafe{(*(self.nodes+parameter)).first_child};
+            if sem.slice_type_mutable(self.nodes,self.node_count,typ,self.source,self.source_len) { exclusive[ordinal]=1; }
+            argument=unsafe{(*(self.nodes+argument)).next_sibling};
+            parameter=unsafe{(*(self.nodes+parameter)).next_sibling};
+            ordinal+=1;
+        }
+        let zero:u32=self.byte_view_count(0,node);
+        if zero==0 { return false; }
+        let mut right:usize=1;
+        while right<count as usize {
+            let mut left:usize=0;
+            while left<right {
+                if exclusive[left]!=0 || exclusive[right]!=0 {
+                    let left_nonempty:u32=self.cfg_reserve_block();
+                    let right_nonempty:u32=self.cfg_reserve_block();
+                    let reverse:u32=self.cfg_reserve_block();
+                    let overlap:u32=self.cfg_reserve_block();
+                    let done:u32=self.cfg_reserve_block();
+                    if left_nonempty==0 || right_nonempty==0 || reverse==0 || overlap==0 || done==0
+                        || !self.query_branch(lengths[left],zero,86,done,left_nonempty,node) { return false; }
+                    self.cfg_begin(left_nonempty);
+                    if !self.query_branch(lengths[right],zero,86,done,right_nonempty,node) { return false; }
+                    self.cfg_begin(right_nonempty);
+                    if !self.query_branch(ends[left],starts[right],89,done,reverse,node) { return false; }
+                    self.cfg_begin(reverse);
+                    if !self.query_branch(ends[right],starts[left],89,done,overlap,node) { return false; }
+                    self.cfg_begin(overlap);
+                    if !self.cfg_match_trap(node) { return false; }
+                    self.cfg_begin(done);
+                }
+                left+=1;
+            }
+            right+=1;
+        }
         return true;
     }
 
@@ -9527,6 +9599,9 @@ impl ScalarLowering {
         }
         if stmt.kind == AstKind::TryExpr { return self.lower_expression(index,TargetTypeTag::Invalid,first_parameter,parameter_count) != 0; }
         if stmt.kind == AstKind::ExprCall {
+            let sem:Sema=Sema::new();
+            let checked:usize=sem.checked_slice_target(self.nodes,self.node_count,index,self.source,self.source_len);
+            if checked!=0 { return self.lower_direct_void_call_statement(checked,first_parameter,parameter_count); }
             let declaration: usize = self.cfg_call_declaration(index, 0);
             if declaration != 0 && self.function_return_type_from_ast(declaration) == TargetTypeTag::Void {
                 return self.lower_direct_void_call_statement(index, first_parameter, parameter_count);

@@ -1,0 +1,10 @@
+module slice_owned_tree_partial_initializer;
+struct Handle { pub id:u32; }
+struct Tree { pub child:sole Handle; pub data:u32; }
+fn release(item:sole Handle)->void {}
+fn compute()->u32 { return 42; }
+pub fn main_entry()->u32 {
+    let item:sole Handle=Handle{id:1};
+    using release let owner:sole Tree=Tree{child:item,data:compute()};
+    return 0;
+}

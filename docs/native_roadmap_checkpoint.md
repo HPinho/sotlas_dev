@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1522](https://github.com/HPinho/sotlas_dev/actions/runs/50830498989)
-passed for `59ecd3555890f762b6a49f6c8f2e667c4b7c4953`.
+[CI #1523](https://github.com/HPinho/sotlas_dev/actions/runs/50881293055)
+passed for `d3d9ccf306a0acf2fb39ab5fb8e64f6a1bd236dd`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -178,7 +178,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Facts in both conditional branches and after an earlier guard that exits its block path.
      - [x] Facts common to alternative guard paths, immutable loop guards, and range forwarding through calls that return a slice input unchanged.
      - [x] Fresh loop guards for mutable, unaliased endpoint locals and conservative range unions for all compatible origins of a returned mutable slice.
-     - [ ] General alias dataflow for escaped mutable state, nested joins, and foreign or unchecked calls.
+     - [x] Explicit `checked_slice_call` checks evaluated byte ranges after escaped endpoint updates and before handing simultaneous views to an internal function. Any pair with a mutable view must be disjoint. Lexically active loans are still checked statically.
+     - [ ] General effect and alias summaries for calls without a verified contract, including foreign pointer provenance and alias state across arbitrary control flow.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
      and lifetimes across separately compiled modules.
      - [x] Read-only and whole-element mutable slices of pointer-free records.
@@ -191,7 +192,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Mixed shared and exclusive record returns, including separate modules, with loans retained by permission.
      - [x] Automatic typed cleanup of variable-length buffer batches in the native pool.
      - [x] Deferred typed element destructor dispatch for heap-backed vectors of pointer-free records.
-     - [ ] Safe generic heap-owned collections and recursive drop for arbitrary non-POD layouts.
+     - [x] Scoped nested ownership with explicit `sole` fields. A fresh record registered by `using` consumes its incoming owners and destroys the matching leaves in reverse declaration order on scope exit or propagated error.
+     - [ ] Safe heap storage of records with nested ownership, heterogeneous drop trees, and partial initialization cleanup.
 
 ### Remaining priorities
 

@@ -1,0 +1,11 @@
+module slice_owned_tree_escape;
+struct Handle { pub id:u32; }
+struct Branch { pub child:sole Handle; }
+struct Tree { pub branch:Branch; }
+fn release(item:sole Handle)->void {}
+pub fn main_entry()->u32 {
+    let item:sole Handle=Handle{id:1};
+    using release let owner:sole Tree=Tree{branch:Branch{child:item}};
+    release(owner.branch.child);
+    return 0;
+}

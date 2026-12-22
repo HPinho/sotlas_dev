@@ -1,0 +1,8 @@
+module slice_owned_tree_unregistered;
+struct Handle { pub id:u32; }
+struct Tree { pub child:sole Handle; }
+pub fn main_entry()->u32 {
+    let item:sole Handle=Handle{id:1};
+    let owner:sole Tree=Tree{child:item};
+    return 0;
+}

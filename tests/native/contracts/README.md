@@ -213,4 +213,7 @@ inside loops and calls that preserve the bounds of the passed view.
 Heap cleanup contracts check reverse destruction, heap release, and traps on
 layout mismatch. Alias contracts check mutable loop endpoints, intervening
 writes, address escape and all possible origins of an internal call.
-The suite has 468 contracts.
+Checked calls validate overlap at runtime after updates to escaped endpoints
+and reject conflicts with existing lexical loans. Nested owned records cover
+single transfer, reverse cleanup, error propagation and rejected extraction.
+The suite has 477 contracts.

@@ -1,0 +1,9 @@
+module slice_owned_tree_duplicate;
+struct Handle { pub id:u32; }
+struct Pair { pub left:sole Handle; pub right:sole Handle; }
+fn release(item:sole Handle)->void {}
+pub fn main_entry()->u32 {
+    let item:sole Handle=Handle{id:1};
+    using release let owner:sole Pair=Pair{left:item,right:item};
+    return 0;
+}

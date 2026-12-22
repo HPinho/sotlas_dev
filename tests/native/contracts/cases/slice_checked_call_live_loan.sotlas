@@ -1,0 +1,8 @@
+module slice_checked_call_live_loan;
+fn write(a:&mut [u32],b:&mut [u32])->void { a[0]=20; b[0]=22; }
+pub fn main_entry()->u32 {
+    let mut data:[u32;3]=[1,2,3];
+    let live:&mut [u32]=data[..1];
+    checked_slice_call(write(data[..1],data[2..]));
+    return live[0];
+}
