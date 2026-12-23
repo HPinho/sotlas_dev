@@ -1871,7 +1871,75 @@ impl Sema {
         let scalar: u32 = self.slice_scalar_type(nodes,count,typ,source,length,false);
         if scalar != 0 { return scalar; }
         if self.byte_view_array(nodes,count,index,source,length)==0 { return 0; }
+        let scope:usize=self.slice_enclosing_function(nodes,count,binding);
+        if scope==0 || (!self.slice_backing_no_raw_address(nodes,count,scope,binding,source,length,0)
+            && self.slice_scope_foreign_pointer_call(nodes,count,scope,source,length,0)) { return 0; }
         return self.slice_scalar_type(nodes,count,typ,source,length,true);
+    }
+
+    // A raw address may outlive a call, including through a foreign callee
+    // with no verifiable body. If the function crosses such a boundary, any
+    // backing allocation with an exposed address may be reachable through
+    // raw pointer aliases. The rule covers both orders of the call and loan.
+    pub fn slice_backing_no_raw_address(self:&Self,nodes:*const AstNode,count:usize,index:usize,
+        binding:usize,source:*const u8,length:usize,depth:usize)->bool {
+        if index==0 || index>=count || depth>=64 { return false; }
+        let node:AstNode=unsafe{*(nodes+index)};
+        let mut address:bool=node.kind==AstKind::ExprUnary && node.int_value==92;
+        if node.kind==AstKind::ExprCast && node.first_child!=0 && node.first_child<count {
+            let cast_type:usize=unsafe{(*(nodes+node.first_child)).next_sibling};
+            address=self.is_pointer_type_ref(nodes,count,cast_type,source,length);
+        }
+        if address && self.slice_raw_place_binding(nodes,count,node.first_child,source,length)==binding { return false; }
+        let mut child:usize=node.first_child;
+        while child!=0 && child<count {
+            if !self.slice_backing_no_raw_address(nodes,count,child,binding,source,length,depth+1) { return false; }
+            child=unsafe{(*(nodes+child)).next_sibling};
+        }
+        return child==0;
+    }
+
+    pub fn slice_raw_place_binding(self:&Self,nodes:*const AstNode,count:usize,index:usize,
+        source:*const u8,length:usize)->usize {
+        let mut place:usize=index;
+        let mut depth:usize=0;
+        while place!=0 && place<count && depth<64 {
+            let node:AstNode=unsafe{*(nodes+place)};
+            if node.kind==AstKind::ExprIdent { return self.find_visible_binding(nodes,count,place,source,length); }
+            if node.kind!=AstKind::ExprIndex && node.kind!=AstKind::ExprFieldAccess
+                && node.kind!=AstKind::UnsafeExpr { return 0; }
+            place=node.first_child;
+            depth=depth+1;
+        }
+        return 0;
+    }
+
+    pub fn slice_scope_foreign_pointer_call(self:&Self,nodes:*const AstNode,count:usize,index:usize,
+        source:*const u8,length:usize,depth:usize)->bool {
+        if index==0 || index>=count || depth>=64 { return true; }
+        let node:AstNode=unsafe{*(nodes+index)};
+        if node.kind==AstKind::ExprCall {
+            let function:usize=self.ownership_called_function(nodes,count,index,source,length);
+            if function!=0 && function<count && unsafe{(*(nodes+function)).int_value}!=2 {
+                let mut member:usize=unsafe{(*(nodes+function)).first_child};
+                let mut pointer:bool=false;
+                while member!=0 && member<count {
+                    let declaration:AstNode=unsafe{*(nodes+member)};
+                    if declaration.kind==AstKind::Block { break; }
+                    if declaration.kind==AstKind::ParamDecl
+                        && self.is_pointer_type_ref(nodes,count,declaration.first_child,source,length) { pointer=true; }
+                    member=declaration.next_sibling;
+                }
+                if pointer && (member==0 || self.slice_scope_foreign_pointer_call(nodes,count,member,
+                    source,length,depth+1)) { return true; }
+            }
+        }
+        let mut child:usize=node.first_child;
+        while child!=0 && child<count {
+            if self.slice_scope_foreign_pointer_call(nodes,count,child,source,length,depth+1) { return true; }
+            child=unsafe{(*(nodes+child)).next_sibling};
+        }
+        return child!=0;
     }
 
     pub fn byte_view_parameter(self: &Self, nodes: *const AstNode, count: usize,
@@ -2348,6 +2416,11 @@ impl Sema {
                 let pointer:usize=unsafe{(*(nodes+callee)).next_sibling};
                 if expression_index==callee || (pointer!=0 && pointer<node_count
                     && unsafe{(*(nodes+pointer)).next_sibling}==expression_index) { return true; }
+                if pointer!=0 && pointer<node_count {
+                    let record_name:usize=unsafe{(*(nodes+pointer)).next_sibling};
+                    if record_name!=0 && record_name<node_count
+                        && unsafe{(*(nodes+record_name)).next_sibling}==expression_index { return true; }
+                }
             }
             if parent.kind == AstKind::ExprCall && parent.first_child == expression_index {
                 if self.checked_slice_wrapper(nodes,node_count,parent_index,source,source_len) { return true; }
@@ -5667,7 +5740,18 @@ impl Sema {
         let name:usize=unsafe{(*(nodes+pointer)).next_sibling};
         if name==0 || name>=count { return 0; }
         let identifier:AstNode=unsafe{*(nodes+name)};
-        if identifier.kind!=AstKind::ExprIdent || identifier.next_sibling!=0 { return 0; }
+        if identifier.kind!=AstKind::ExprIdent { return 0; }
+        if identifier.next_sibling!=0 {
+            let selector_index:usize=identifier.next_sibling;
+            if selector_index>=count { return 0; }
+            let selector:AstNode=unsafe{*(nodes+selector_index)};
+            if selector.kind!=AstKind::ExprIdent || selector.next_sibling!=0 { return 0; }
+            let record:usize=self.cleanup_storage_record(nodes,count,name,source,length);
+            let module_index:usize=self.find_enclosing_module(nodes,count,index);
+            if record==0 || module_index==0 || self.owned_cleanup_leaf(nodes,count,record,source,length,0)==0
+                || !self.owned_tree_method_shape(nodes,count,record,module_index,selector,source,length,0) { return 0; }
+            return record;
+        }
         let function:usize=self.find_module_function(nodes,count,name,source,length);
         if function==0 || function>=count { return 0; }
         let declaration:AstNode=unsafe{*(nodes+function)};

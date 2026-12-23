@@ -1,0 +1,58 @@
+module slice_resource_heap_tree;
+import sotlas::runtime::heap::*;
+import sotlas::runtime::vector::*;
+
+static mut trace:u32=0;
+struct First { pub id:u32; }
+struct Second { pub id:u32; }
+struct Branch { pub child:sole Second; }
+struct Tree { pub first:sole First; pub branch:Branch; }
+
+impl First {
+    fn close(self:sole Self)->void { unsafe { trace=trace*10+self.id; } }
+}
+impl Second {
+    fn close(self:sole Self)->void { unsafe { trace=trace*10+self.id+1; } }
+}
+
+enum Outcome { Ok, Err(u32) }
+fn stop(fail:bool)->Outcome {
+    if fail { return Outcome::Err(7); }
+    return Outcome::Ok;
+}
+fn work(heap:*mut NativeHeap,fail:bool)->Outcome {
+    let mut storage:NativeVector=native_vector_empty();
+    let vector:*mut NativeVector=unsafe{(&mut storage) as *mut NativeVector};
+    if !native_vector_open(vector,heap,8,4) { return Outcome::Err(1); }
+    unsafe {
+        defer drop_heap_elements(vector,Tree,close);
+        // The raw-vector contract requires bytes matching Tree's declared layout.
+        let words:[u32;4]=[1,2,4,5];
+        let address:usize=(words as *const u32) as usize;
+        if !native_vector_append(vector,address as *const u8,1) { return Outcome::Err(2); }
+        stop(fail)?;
+        if !native_vector_append(vector,(address+8) as *const u8,1) { return Outcome::Err(3); }
+    }
+    return Outcome::Ok;
+}
+pub fn main_entry()->u32 {
+    let mut bytes:[u8;128]=0;
+    let buffer:*mut u8=unsafe{bytes as *mut u8};
+    let mut words:[u64;32]=0;
+    let address:usize=unsafe{(words as *mut u64) as usize};
+    let slots:*mut NativeHeapSlot=unsafe{address as *mut NativeHeapSlot};
+    let mut heap:NativeHeap=native_heap_empty();
+    let handle:*mut NativeHeap=unsafe{(&mut heap) as *mut NativeHeap};
+    if !native_heap_open(handle,buffer,128,slots,8) { return 1; }
+    match work(handle,false) {
+        Outcome::Ok => {},
+        Outcome::Err(code) => { return 2; },
+    }
+    if heap.used!=0 || unsafe{trace}!=6431 { return 3; }
+    match work(handle,true) {
+        Outcome::Ok => { return 4; },
+        Outcome::Err(code) => { if code!=7 { return 5; } },
+    }
+    if heap.used!=0 || unsafe{trace}!=643131 || !native_heap_close(handle) { return 6; }
+    return 0;
+}

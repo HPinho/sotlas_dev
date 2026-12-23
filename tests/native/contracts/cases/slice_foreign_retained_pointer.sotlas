@@ -1,0 +1,11 @@
+module slice_foreign_retained_pointer;
+@extern(C) fn retain_address(address:*mut u32)->void;
+
+fn store(view:&mut [u32])->void { view[0]=42; }
+pub fn main_entry()->u32 {
+    let mut storage:[u32;2]=0;
+    let pointer:*mut u32=unsafe{storage as *mut u32};
+    unsafe { retain_address(pointer); }
+    store(storage[..]);
+    return storage[0];
+}

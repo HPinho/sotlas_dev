@@ -1,0 +1,12 @@
+module slice_foreign_forwarded_pointer;
+@extern(C) fn retain_address(address:*mut u32)->void;
+
+fn forward(address:*mut u32)->void { unsafe { retain_address(address); } }
+fn store(view:&mut [u32])->void { view[0]=42; }
+pub fn main_entry()->u32 {
+    let mut storage:[u32;2]=0;
+    store(storage[..]);
+    let pointer:*mut u32=unsafe{storage as *mut u32};
+    forward(pointer);
+    return storage[0];
+}

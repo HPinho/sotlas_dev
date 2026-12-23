@@ -1,0 +1,12 @@
+module slice_resource_heap_tree_missing_destructor;
+import sotlas::runtime::vector::*;
+
+struct Leaf { pub id:u32; }
+struct Tree { pub item:sole Leaf; }
+impl Leaf {
+    fn close(self:whisper Self)->void {}
+}
+fn work(vector:*mut NativeVector)->void {
+    unsafe { defer drop_heap_elements(vector,Tree,close); }
+}
+pub fn main_entry()->u32 { return 0; }
