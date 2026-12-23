@@ -9223,6 +9223,9 @@ impl ScalarLowering {
             let mut value_index: usize = stmt.first_child;
             if first.kind == AstKind::TypeRef { type_index = stmt.first_child; value_index = first.next_sibling; }
             if value_index == 0 || value_index >= self.node_count { return self.reject(index); }
+            let ownership:Sema=Sema::new();
+            let heap_literal:usize=ownership.heap_owned_literal(self.nodes,self.node_count,value_index,self.source,self.source_len);
+            if heap_literal!=0 { value_index=heap_literal; }
             let value_node: AstNode = unsafe { *(self.nodes + value_index) };
             if stmt.int_value == 3 || (first.kind == AstKind::TypeRef && first.str_len >= 5
                 && unsafe{*(self.source+first.str_offset)} == 38) {
@@ -9412,6 +9415,10 @@ impl ScalarLowering {
                 self.defer_count=before;
             }
             if value == 0 { return self.reject(index); }
+            if heap_literal!=0 {
+                value=self.cfg_promote_owned_record(value,struct_id,index,first_parameter,parameter_count);
+                if value==0 { return self.reject(index); }
+            }
             if struct_id != 0 && (value_node.kind == AstKind::ExprIdent || value_node.kind == AstKind::ExprFieldAccess || value_node.kind == AstKind::ExprIndex
                 || (value_node.kind == AstKind::UnsafeExpr && value_node.first_child != 0
                     && (unsafe { (*(self.nodes + value_node.first_child)).kind } != AstKind::ExprUnary
@@ -9754,6 +9761,66 @@ impl ScalarLowering {
         return false;
     }
 
+    pub fn cfg_promote_owned_record(mut self:&mut Self,address:u32,record:u32,binding:usize,
+        first_parameter:usize,parameter_count:usize)->u32 {
+        if record==0 || record as usize>self.struct_count { return 0; }
+        let index:usize=record as usize-1;
+        let size:u32=self.struct_sizes[index];
+        if size==0 || size>1024 || self.struct_alignments[index]>8 { return 0; }
+        let next:usize=unsafe{(*(self.nodes+binding)).next_sibling};
+        if next==0 || next>=self.node_count { return 0; }
+        let cleanup:usize=unsafe{(*(self.nodes+next)).first_child};
+        if cleanup==0 || cleanup>=self.node_count { return 0; }
+        let callee:usize=unsafe{(*(self.nodes+cleanup)).first_child};
+        let allocate:usize=self.heap_drop_runtime_function("native_owned_record_allocate",28);
+        let amount:u32=self.byte_view_count(size as usize,binding);
+        let place:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        if place==0 || !self.cfg_heap_drop_call(allocate,place,TargetTypeTag::Pointer,amount,0,0,binding) { return 0; }
+        let integer:u32=self.append_value(TargetTypeTag::U64,0,0);
+        let operand:u32=self.operand_count as u32;
+        if integer==0 || !self.append_operand(place)
+            || !self.append_instruction(TargetOpcode::PointerCast,integer,TargetTypeTag::U64,operand,1,binding) { return 0; }
+        let zero:u32=self.byte_view_count(0,binding);
+        let allocated:u32=self.append_value(TargetTypeTag::Bool,0,0);
+        let pair:u32=self.operand_count as u32;
+        if zero==0 || allocated==0 || !self.append_operand(integer) || !self.append_operand(zero)
+            || !self.append_instruction(TargetOpcode::Compare,allocated,TargetTypeTag::Bool,pair,2,binding) { return 0; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=87;}
+        let success:u32=self.cfg_reserve_block();
+        let failure:u32=self.cfg_reserve_block();
+        if !self.cfg_pattern_branch(allocated,success,failure,binding) { return 0; }
+        self.cfg_begin(failure);
+        let sem:Sema=Sema::new();
+        if sem.owned_tree_method_root(self.nodes,self.node_count,cleanup,self.source,self.source_len)!=0 {
+            if !self.cfg_destroy_owned_methods(address,record,cleanup,callee,0) { return 0; }
+        } else {
+            let destructor:usize=self.cfg_call_declaration(cleanup,0);
+            let leaf:u32=self.function_parameter_struct_from_ast(destructor,0);
+            if destructor==0 || leaf==0 || !self.cfg_destroy_nested_record(address,record,leaf,destructor,cleanup,0) { return 0; }
+        }
+        if !self.cfg_emit_defers(0,first_parameter,parameter_count,0) || !self.cfg_match_trap(binding) { return 0; }
+        self.cfg_begin(success);
+        if !self.cfg_copy_fields(place,address,record,0,0,binding,0) { return 0; }
+        return place;
+    }
+
+    pub fn cfg_release_owned_record(mut self:&mut Self,call:usize)->bool {
+        let sem:Sema=Sema::new();
+        let callee:AstNode=unsafe{*(self.nodes+(*(self.nodes+call)).first_child)};
+        let mut receiver:usize=callee.next_sibling;
+        if callee.kind==AstKind::ExprFieldAccess { receiver=callee.first_child; }
+        let binding:usize=sem.find_visible_binding(self.nodes,self.node_count,receiver,self.source,self.source_len);
+        let typ:usize=sem.binding_type_ref(self.nodes,self.node_count,binding);
+        if typ==0 { return true; }
+        let init:usize=unsafe{(*(self.nodes+typ)).next_sibling};
+        if sem.heap_owned_literal(self.nodes,self.node_count,init,self.source,self.source_len)==0 { return true; }
+        let owner:AstNode=unsafe{*(self.nodes+receiver)};
+        let local:usize=self.cfg_find_local(owner.str_offset,owner.str_len);
+        let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
+        return local<self.local_count && self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,
+            self.local_value_ids[local],0,0,call);
+    }
+
     pub fn cfg_destroy_nested_array(mut self:&mut Self,array:u32,record:u32,count:usize,leaf:u32,
         declaration:usize,call:usize,depth:usize)->bool {
         if record==0 || record as usize>self.struct_count || depth>=32 { return false; }
@@ -9915,13 +9982,14 @@ impl ScalarLowering {
             } else if destructor!=0 {
                 valid=self.cfg_destroy_heap_elements(payload,destructor,first_parameter,parameter_count);
             } else if elements!=0 {
-                valid=self.cfg_destroy_array_elements(payload,elements);
+                valid=self.cfg_destroy_array_elements(payload,elements) && self.cfg_release_owned_record(payload);
             } else if sem.owned_tree_method_root(self.nodes,self.node_count,payload,self.source,self.source_len)!=0 {
                 let callee:AstNode=unsafe{*(self.nodes+node.first_child)};
                 let receiver:AstNode=unsafe{*(self.nodes+callee.first_child)};
                 let local:usize=self.cfg_find_local(receiver.str_offset,receiver.str_len);
                 valid=local<self.local_count
-                    && self.cfg_destroy_owned_methods(self.local_value_ids[local],self.local_struct_ids[local],payload,node.first_child,0);
+                    && self.cfg_destroy_owned_methods(self.local_value_ids[local],self.local_struct_ids[local],payload,node.first_child,0)
+                    && self.cfg_release_owned_record(payload);
             } else if node.kind==AstKind::Block && node.int_value==3 {
                 valid=self.cfg_parallel_assignment(payload,first_parameter,parameter_count);
             } else if node.kind == AstKind::Block || node.kind == AstKind::UnsafeBlock {

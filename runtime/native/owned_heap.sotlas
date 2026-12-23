@@ -1,0 +1,33 @@
+module sotlas::runtime::owned_heap;
+
+// The native profile uses a bounded heap for lexical owned records. The
+// compiler keeps each address private until its consuming cleanup completes.
+static mut record_slots:[u64;4096]=0;
+static mut record_claims:[u64;32]=0;
+
+pub fn native_owned_record_allocate(size:usize)->*mut u8 {
+    if size==0 || size>1024 { return null; }
+    let claims:*mut u64=unsafe{record_claims as *mut u64};
+    let storage:*mut u64=unsafe{record_slots as *mut u64};
+    let mut slot:usize=0;
+    while slot<32 {
+        let claim:*mut u64=unsafe{claims+slot};
+        if unsafe{__atomic_cmpxchg_u64(claim,0,1)}==0 {
+            let row:*mut u64=unsafe{storage+slot*128};
+            let location:usize=unsafe{row as usize};
+            return unsafe{location as *mut u8};
+        }
+        slot=slot+1;
+    }
+    return null;
+}
+
+pub fn native_owned_record_release(address:*mut u8)->void {
+    let storage:usize=unsafe{(record_slots as *mut u64) as usize};
+    let location:usize=unsafe{address as usize};
+    if location<storage { return; }
+    let offset:usize=location-storage;
+    if offset>=32768 || offset%1024!=0 { return; }
+    let claims:*mut u64=unsafe{record_claims as *mut u64};
+    unsafe{__atomic_store_u64(claims+offset/1024,0);}
+}

@@ -1,0 +1,62 @@
+module slice_resource_typed_heap;
+import sotlas::runtime::owned_heap::*;
+
+static mut trace:u64=0;
+struct First { pub id:u64; }
+struct Second { pub id:u64; }
+struct Branch { pub child:sole Second; }
+struct Tree { pub first:sole First; pub branch:Branch; }
+impl First {
+    fn close(self:sole Self)->void { unsafe { trace=trace*10+self.id; } }
+}
+impl Second {
+    fn close(self:sole Self)->void { unsafe { trace=trace*10+self.id+1; } }
+}
+
+enum Outcome { Ok, Err(u32) }
+enum OpenFirst { Ok(First), Err(u32) }
+enum OpenSecond { Ok(Second), Err(u32) }
+fn open_first()->OpenFirst { return OpenFirst::Ok(First{id:1}); }
+fn open_second(fail:bool)->OpenSecond {
+    if fail { return OpenSecond::Err(7); }
+    return OpenSecond::Ok(Second{id:2});
+}
+fn work(fail:bool)->Outcome {
+    using .close let tree:sole Tree=heap_owned(Tree{
+        first:open_first()?,
+        branch:Branch{child:open_second(fail)?}
+    });
+    return Outcome::Ok;
+}
+
+struct Pair { pub stamp:u32; pub item:sole First; }
+fn release(item:sole First)->void { unsafe { trace=trace+item.id; } }
+fn hold(depth:u32)->u32 {
+    let item:sole First=First{id:1};
+    using release let kept:sole Pair=heap_owned(Pair{stamp:depth,item:item});
+    if depth!=0 && hold(depth-1)!=1 { return 0; }
+    if kept.stamp!=depth { return 0; }
+    return 1;
+}
+
+pub fn main_entry()->u32 {
+    let mut iteration:u32=0;
+    while iteration<70 {
+        unsafe { trace=0; }
+        match work(true) {
+            Outcome::Ok => { return 1; },
+            Outcome::Err(code) => { if code!=7 { return 2; } },
+        }
+        if unsafe{trace}!=1 { return 3; }
+        match work(false) {
+            Outcome::Ok => {},
+            Outcome::Err(code) => { return 4; },
+        }
+        if unsafe{trace}!=131 { return 5; }
+        iteration=iteration+1;
+    }
+    unsafe { trace=0; }
+    if hold(31)!=1 || unsafe{trace}!=32 { return 6; }
+    if hold(31)!=1 || unsafe{trace}!=64 { return 7; }
+    return 0;
+}

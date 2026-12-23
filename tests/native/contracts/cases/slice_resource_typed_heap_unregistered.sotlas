@@ -1,0 +1,10 @@
+module slice_resource_typed_heap_unregistered;
+import sotlas::runtime::owned_heap::*;
+
+struct Leaf { pub id:u64; }
+struct Tree { pub item:sole Leaf; }
+pub fn main_entry()->u32 {
+    let item:sole Leaf=Leaf{id:42};
+    let tree:sole Tree=heap_owned(Tree{item:item});
+    return 0;
+}

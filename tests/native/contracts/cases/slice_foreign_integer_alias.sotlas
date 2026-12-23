@@ -1,0 +1,18 @@
+module slice_foreign_integer_alias;
+@extern(C) fn retain_address(address:*mut u32)->void;
+
+fn foreign_call(bits:usize)->void { unsafe { retain_address(bits as *mut u32); } }
+fn forward(bits:usize,remaining:u32)->u32 {
+    if remaining!=0 { return forward(bits,remaining-1); }
+    foreign_call(bits);
+    return 0;
+}
+fn store(view:&mut [u32])->void { view[0]=42; }
+pub fn main_entry()->u32 {
+    let mut storage:[u32;2]=0;
+    let pointer:*mut u32=unsafe{storage as *mut u32};
+    let encoded:usize=unsafe{pointer as usize};
+    if forward(encoded,1)!=0 { return 1; }
+    store(storage[..]);
+    return storage[0];
+}
