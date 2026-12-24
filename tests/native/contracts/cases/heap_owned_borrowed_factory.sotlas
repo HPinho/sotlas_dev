@@ -1,0 +1,11 @@
+module heap_owned_borrowed_factory;
+import sotlas::runtime::owned_heap::*;
+
+struct Token { pub value:u32; }
+fn close(item:sole Token)->void {}
+fn copy(item:whisper Token)->Token { return Token{value:item.value}; }
+fn bad(item:whisper Token)->u32 {
+    using close let owner:sole Token=heap_owned(copy(item));
+    return owner.value;
+}
+pub fn main_entry()->u32 { return 0; }

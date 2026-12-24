@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1528](https://github.com/HPinho/sotlas_dev/actions/runs/51207098866)
-passed for `b0e9e76a995d7ad83e76fe84fa7d5f8545bc8e2b`.
+[CI #1530](https://github.com/HPinho/sotlas_dev/actions/runs/51459251171)
+passed for `19356f7b51e55a4d3430883ea1bbd42889f4b44b`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -198,6 +198,7 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Unsafe heap-vector draining can select heterogeneous consuming methods with `drop_heap_elements(vector, Record, method)`. The vector must contain initialized values of the declared layout. The drain removes only committed elements and runs their nested cleanup in reverse order, including on error propagation.
      - [x] Scoped nested ownership with explicit `sole` fields. A fresh record registered by `using` consumes its incoming owners and destroys the matching leaves in reverse declaration order on scope exit or propagated error.
      - [x] `heap_owned` in a lexical `using` binding publishes a fully initialized record into an atomically claimed heap slot and releases it after nested cleanup. Failed field acquisition rolls back before publication. Pool exhaustion destroys the completed value and runs active cleanup before trapping. Import `sotlas::runtime::owned_heap` for the pool of 32 reusable slots. It supports records up to 1024 bytes with alignment up to 8.
+     - [x] Lexical heap bindings can adopt a compatible `sole` value, a factory result declared `sole`, or a successful record payload unwrapped with `?`. An ordinary resource cleanup runs before the heap slot is returned to the pool. Factory errors propagate before claiming a slot.
      - [ ] General typed heap owners that can escape their lexical scope, with dynamic allocation and lifetimes across objects and modules.
 
 ### Remaining priorities

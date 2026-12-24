@@ -943,8 +943,9 @@ impl Sema {
                 continue;
             }
             if self.heap_owned_wrapper(nodes,node_count,node_index,source,source_len) {
-                if self.heap_owned_literal(nodes,node_count,node_index,source,source_len)==0
-                    || self.owned_tree_cleanup(nodes,node_count,node.parent,source,source_len)==0 { return self.reject_node(node); }
+                if self.heap_owned_value(nodes,node_count,node_index,source,source_len)==0
+                    || (self.owned_tree_cleanup(nodes,node_count,node.parent,source,source_len)==0
+                        && !self.heap_owned_resource(nodes,node_count,node.parent,source,source_len)) { return self.reject_node(node); }
                 node_index=node_index+1;
                 continue;
             }
@@ -5850,7 +5851,7 @@ impl Sema {
         if typ.kind!=AstKind::TypeRef || typ.int_value!=1 || typ.next_sibling==0 || typ.next_sibling>=count { return 0; }
         let mut literal:usize=typ.next_sibling;
         if self.heap_owned_wrapper(nodes,count,literal,source,length) {
-            literal=self.heap_owned_literal(nodes,count,literal,source,length);
+            literal=self.heap_owned_value(nodes,count,literal,source,length);
             if literal==0 || !self.type_ref_matches_struct_literal(nodes,count,local.first_child,literal,source,length) { return 0; }
         }
         if unsafe{(*(nodes+literal)).kind}!=AstKind::ExprStructLiteral { return 0; }
@@ -5873,15 +5874,55 @@ impl Sema {
             && self.source_slice_equals(source,length,name.str_offset,name.str_len,"heap_owned",10);
     }
 
-    pub fn heap_owned_literal(self:&Self,nodes:*const AstNode,count:usize,call:usize,
+    pub fn heap_owned_value(self:&Self,nodes:*const AstNode,count:usize,call:usize,
         source:*const u8,length:usize)->usize {
         if !self.heap_owned_wrapper(nodes,count,call,source,length) { return 0; }
         let callee:usize=unsafe{(*(nodes+call)).first_child};
         let literal:usize=unsafe{(*(nodes+callee)).next_sibling};
         if literal==0 || literal>=count { return 0; }
         let value:AstNode=unsafe{*(nodes+literal)};
-        if value.kind!=AstKind::ExprStructLiteral || value.next_sibling!=0 { return 0; }
+        if value.next_sibling!=0 || (value.kind!=AstKind::ExprStructLiteral && value.kind!=AstKind::ExprCall
+            && value.kind!=AstKind::ExprIdent && value.kind!=AstKind::TryExpr) { return 0; }
         return literal;
+    }
+
+    pub fn heap_owned_resource(self:&Self,nodes:*const AstNode,count:usize,binding:usize,
+        source:*const u8,length:usize)->bool {
+        if binding==0 || binding>=count { return false; }
+        let local:AstNode=unsafe{*(nodes+binding)};
+        let typ:usize=local.first_child;
+        if local.kind!=AstKind::LetStmt || local.int_value!=0 || typ==0 || typ>=count
+            || local.next_sibling==0 || local.next_sibling>=count { return false; }
+        let expected:AstNode=unsafe{*(nodes+typ)};
+        if expected.kind!=AstKind::TypeRef || expected.int_value!=1 { return false; }
+        let input:usize=self.heap_owned_value(nodes,count,expected.next_sibling,source,length);
+        let record:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+        if input==0 || record==0 || self.owned_cleanup_leaf(nodes,count,record,source,length,0)!=0
+            || self.slice_scalar_type(nodes,count,typ,source,length,true)!=0
+            || !self.ownership_pod_type(nodes,count,typ,source,length,0) { return false; }
+        let registration:AstNode=unsafe{*(nodes+local.next_sibling)};
+        let call:usize=registration.first_child;
+        if registration.kind!=AstKind::DeferStmt || registration.int_value!=1 || call==0 || call>=count { return false; }
+        let callee_index:usize=unsafe{(*(nodes+call)).first_child};
+        if callee_index==0 || callee_index>=count { return false; }
+        let callee:AstNode=unsafe{*(nodes+callee_index)};
+        if callee.kind!=AstKind::ExprIdent && callee.kind!=AstKind::ExprFieldAccess { return false; }
+        let value:AstNode=unsafe{*(nodes+input)};
+        if value.kind==AstKind::ExprStructLiteral {
+            return self.type_ref_matches_struct_literal(nodes,count,typ,input,source,length);
+        }
+        let mut checker:Sema=Sema::new();
+        let mut actual:usize=0;
+        if value.kind==AstKind::TryExpr {
+            let result:usize=checker.native_try_record(nodes,count,value.first_child,source,length);
+            let variant:usize=self.native_try_variant(nodes,count,result,true,source,length);
+            if variant==0 { return false; }
+            actual=self.native_try_field(nodes,count,result,true,source,length);
+        } else {
+            actual=checker.infer_expression_type_ref(nodes,count,input,source,length);
+            if actual==0 || unsafe{(*(nodes+actual)).int_value}!=1 { return false; }
+        }
+        return actual!=0 && self.cleanup_storage_record(nodes,count,actual,source,length)==record;
     }
 
     // Fallible acquisition starts with no preexisting owners to orphan on error.
@@ -6007,7 +6048,7 @@ impl Sema {
             if parent==0 || parent>=count { return false; }
             let context:AstNode=unsafe{*(nodes+parent)};
             if context.kind==AstKind::LetStmt { return self.owned_tree_cleanup(nodes,count,parent,source,length)==literal; }
-            if self.heap_owned_literal(nodes,count,parent,source,length)==literal {
+            if self.heap_owned_value(nodes,count,parent,source,length)==literal {
                 return self.owned_tree_cleanup(nodes,count,context.parent,source,length)==literal;
             }
             if context.kind!=AstKind::StructFieldInit { return false; }
@@ -8311,7 +8352,7 @@ impl NativeOwnershipCheck {
             if callee_index == 0 || callee_index >= self.node_count { return self.fail(node_index); }
             let callee: AstNode = unsafe { *(self.nodes + callee_index) };
             let mut sem: Sema = Sema::new();
-            let heap_literal:usize=sem.heap_owned_literal(self.nodes,self.node_count,node_index,self.source,self.source_len);
+            let heap_literal:usize=sem.heap_owned_value(self.nodes,self.node_count,node_index,self.source,self.source_len);
             if heap_literal!=0 { return self.expression(heap_literal,take,depth+1); }
             if sem.checked_slice_wrapper(self.nodes,self.node_count,node_index,self.source,self.source_len) {
                 let checked:usize=sem.checked_slice_target(self.nodes,self.node_count,node_index,self.source,self.source_len);

@@ -1,0 +1,46 @@
+module heap_owned_factory;
+import sotlas::runtime::owned_heap::*;
+import sotlas::runtime::owned_buffer::*;
+
+static mut released:u32=0;
+struct Token { pub value:u32; }
+impl Token {
+    fn close(self:sole Self)->void { unsafe{released=released+self.value;} }
+}
+fn mint()->sole Token { return Token{value:40}; }
+enum Outcome { Ok, Err(NativeBufferError) }
+fn work(length:usize)->Outcome {
+    using native_owned_buffer_close let buffer:sole NativeOwnedBuffer=heap_owned(native_owned_buffer_open(length)?);
+    if !native_owned_buffer_write(buffer,0,42) { return Outcome::Err(NativeBufferError::Size); }
+    match native_owned_buffer_read(buffer,0) {
+        NativeBufferRead::Value(byte) => {
+            if byte!=42 { return Outcome::Err(NativeBufferError::Size); }
+        },
+        NativeBufferRead::Invalid => { return Outcome::Err(NativeBufferError::Size); },
+    }
+    return Outcome::Ok;
+}
+pub fn main_entry()->u32 {
+    let mut iteration:u32=0;
+    while iteration<70 {
+        match work(0) {
+            Outcome::Err(NativeBufferError::Size) => {},
+            _ => { return 1; },
+        }
+        match work(1) {
+            Outcome::Ok => {},
+            _ => { return 2; },
+        }
+        iteration=iteration+1;
+    }
+    iteration=0;
+    while iteration<70 {
+        let token:sole Token=Token{value:2};
+        using .close let moved:sole Token=heap_owned(token);
+        using .close let made:sole Token=heap_owned(mint());
+        if moved.value+made.value!=42 { return 3; }
+        iteration=iteration+1;
+    }
+    if unsafe{released}!=2940 { return 4; }
+    return 0;
+}

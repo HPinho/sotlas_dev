@@ -9224,7 +9224,7 @@ impl ScalarLowering {
             if first.kind == AstKind::TypeRef { type_index = stmt.first_child; value_index = first.next_sibling; }
             if value_index == 0 || value_index >= self.node_count { return self.reject(index); }
             let ownership:Sema=Sema::new();
-            let heap_literal:usize=ownership.heap_owned_literal(self.nodes,self.node_count,value_index,self.source,self.source_len);
+            let heap_literal:usize=ownership.heap_owned_value(self.nodes,self.node_count,value_index,self.source,self.source_len);
             if heap_literal!=0 { value_index=heap_literal; }
             let value_node: AstNode = unsafe { *(self.nodes + value_index) };
             if stmt.int_value == 3 || (first.kind == AstKind::TypeRef && first.str_len >= 5
@@ -9419,7 +9419,7 @@ impl ScalarLowering {
                 value=self.cfg_promote_owned_record(value,struct_id,index,first_parameter,parameter_count);
                 if value==0 { return self.reject(index); }
             }
-            if struct_id != 0 && (value_node.kind == AstKind::ExprIdent || value_node.kind == AstKind::ExprFieldAccess || value_node.kind == AstKind::ExprIndex
+            if heap_literal==0 && struct_id != 0 && (value_node.kind == AstKind::ExprIdent || value_node.kind == AstKind::ExprFieldAccess || value_node.kind == AstKind::ExprIndex
                 || (value_node.kind == AstKind::UnsafeExpr && value_node.first_child != 0
                     && (unsafe { (*(self.nodes + value_node.first_child)).kind } != AstKind::ExprUnary
                         || unsafe { (*(self.nodes + value_node.first_child)).int_value } != 82
@@ -9793,6 +9793,10 @@ impl ScalarLowering {
         let sem:Sema=Sema::new();
         if sem.owned_tree_method_root(self.nodes,self.node_count,cleanup,self.source,self.source_len)!=0 {
             if !self.cfg_destroy_owned_methods(address,record,cleanup,callee,0) { return 0; }
+        } else if unsafe{(*(self.nodes+callee)).kind}==AstKind::ExprFieldAccess {
+            let typ:usize=unsafe{(*(self.nodes+binding)).first_child};
+            let nominal:usize=sem.cleanup_storage_record(self.nodes,self.node_count,typ,self.source,self.source_len);
+            if !self.cfg_destroy_owned_method(address,record,nominal,cleanup,callee) { return 0; }
         } else {
             let destructor:usize=self.cfg_call_declaration(cleanup,0);
             let leaf:u32=self.function_parameter_struct_from_ast(destructor,0);
@@ -9806,14 +9810,18 @@ impl ScalarLowering {
 
     pub fn cfg_release_owned_record(mut self:&mut Self,call:usize)->bool {
         let sem:Sema=Sema::new();
-        let callee:AstNode=unsafe{*(self.nodes+(*(self.nodes+call)).first_child)};
+        let expression:AstNode=unsafe{*(self.nodes+call)};
+        if expression.kind!=AstKind::ExprCall || expression.parent==0 || expression.parent>=self.node_count { return true; }
+        let registration:AstNode=unsafe{*(self.nodes+expression.parent)};
+        if registration.kind!=AstKind::DeferStmt || registration.int_value!=1 { return true; }
+        let callee:AstNode=unsafe{*(self.nodes+expression.first_child)};
         let mut receiver:usize=callee.next_sibling;
         if callee.kind==AstKind::ExprFieldAccess { receiver=callee.first_child; }
         let binding:usize=sem.find_visible_binding(self.nodes,self.node_count,receiver,self.source,self.source_len);
         let typ:usize=sem.binding_type_ref(self.nodes,self.node_count,binding);
         if typ==0 { return true; }
         let init:usize=unsafe{(*(self.nodes+typ)).next_sibling};
-        if sem.heap_owned_literal(self.nodes,self.node_count,init,self.source,self.source_len)==0 { return true; }
+        if sem.heap_owned_value(self.nodes,self.node_count,init,self.source,self.source_len)==0 { return true; }
         let owner:AstNode=unsafe{*(self.nodes+receiver)};
         let local:usize=self.cfg_find_local(owner.str_offset,owner.str_len);
         let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
@@ -9999,7 +10007,7 @@ impl ScalarLowering {
                 valid = self.cfg_sequence(unsafe { (*(self.nodes + block_index)).first_child }, TargetTypeTag::Void,
                     first_parameter, parameter_count, 0, 0, depth + 1);
             } else {
-                valid = self.cfg_simple(payload, first_parameter, parameter_count);
+                valid = self.cfg_simple(payload, first_parameter, parameter_count) && self.cfg_release_owned_record(payload);
             }
             slot = 0;
             while slot < visible {
