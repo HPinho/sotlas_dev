@@ -219,8 +219,11 @@ compilation and native Stage 2/3 generation require no Python or C tooling.
 The Linux bundle includes its original source and can build the seed:
 
 ```sh
-./bin/sotlas-native --build-win sotlas-native.exe ./src ./src/sotlas/compiler/windows_driver.sotlas
+./bin/sotlas-native --build-win-cc sotlas-native.exe ./src ./src/sotlas/compiler/windows_driver.sotlas
 ```
+
+`--build-win-cc` uses the 3 MiB compiler-source bound. Ordinary Windows
+program builds use `--build-win` with the 2 MiB project-source bound.
 
 On Windows, executable output defaults to PE32+:
 

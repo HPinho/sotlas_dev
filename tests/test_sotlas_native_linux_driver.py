@@ -349,6 +349,22 @@ module syscall_probe;
         self.assertEqual(actual.read_bytes(), reference.read_bytes())
 
     @unittest.skipUnless(LINUX_X64, "execution requires Linux x86-64")
+    def test_windows_compiler_cross_build_uses_compiler_source_limit(self):
+        entry = self.directory / "windows-large-source.sotlas"
+        entry.write_bytes(b"module gate; pub fn main_entry()->u32{return 42;}" + b" " * 2097152)
+        output = self.directory / "windows-large-source.exe"
+        marker = b"existing output"
+        output.write_bytes(marker)
+        environment = {"PATH": str(self.directory / "no-tools")}
+
+        self.run_tool([str(self.seed), "--build-win", str(output), str(self.directory), str(entry)],
+                      expected=3, env=environment)
+        self.assertEqual(output.read_bytes(), marker)
+        self.run_tool([str(self.seed), "--build-win-cc", str(output), str(self.directory), str(entry)],
+                      env=environment)
+        self.assertEqual(output.read_bytes()[:2], b"MZ")
+
+    @unittest.skipUnless(LINUX_X64, "execution requires Linux x86-64")
     def test_cross_compiles_macho_without_host_tools(self):
         source = self.directory / "mac_sample.sotlas"
         source.write_text("module gate; fn twice(x:u32)->u32{return x*2;} pub fn main_entry()->u32{return twice(21);}")

@@ -266,7 +266,7 @@ jobs:
         mkdir -p "$RUNNER_TEMP/native-windows"
         cp "$RUNNER_TEMP/native-smoke.exe" "$RUNNER_TEMP/native-windows/native-smoke.exe"
         cp -R "$RUNNER_TEMP/sotlas-native/src" "$RUNNER_TEMP/native-windows/src"
-        env -i PATH=/no-host-tools "$RUNNER_TEMP/sotlas-native/bin/sotlas-native" --build-win "$RUNNER_TEMP/native-windows/sotlas-native.exe" "$RUNNER_TEMP/sotlas-native/src" "$RUNNER_TEMP/sotlas-native/src/sotlas/compiler/windows_driver.sotlas"
+        env -i PATH=/no-host-tools "$RUNNER_TEMP/sotlas-native/bin/sotlas-native" --build-win-cc "$RUNNER_TEMP/native-windows/sotlas-native.exe" "$RUNNER_TEMP/sotlas-native/src" "$RUNNER_TEMP/sotlas-native/src/sotlas/compiler/windows_driver.sotlas"
         mkdir -p "$RUNNER_TEMP/native-macos"
         cat > "$RUNNER_TEMP/native-macos/probe.sotlas" <<'SOTLAS'
         module probe;
