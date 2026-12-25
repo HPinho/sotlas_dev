@@ -139,6 +139,29 @@ class NativeModuleBuildTests(unittest.TestCase):
                                                 capture_output=True, timeout=15)
                         self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
 
+    def test_checked_alias_boundary_uses_record_stride_and_skips_scalar_parameters(self):
+        layout = 'struct Item { pub stamp:u64; pub value:u32; }'
+        signature = 'fn write(left:&mut [Item],number:u32,right:&mut [Item])->void'
+        provider = self.source('record alias provider', layout
+            + '@slice_abi pub ' + signature
+            + ' { left[0]=Item{stamp:0,value:number};right[0]=Item{stamp:0,value:22}; }')
+        for start in (1, 2):
+            caller = self.source(f'record alias caller {start}', layout + '@slice_abi ' + signature + ';'
+                'fn apply(data:&mut [Item],end:usize,start:usize)->void {'
+                'checked_slice_call(write(data[..end],20,data[start..]));}'
+                'pub fn main_entry()->u32 { let mut data:[Item;3]=[Item{stamp:0,value:0};3];'
+                f'apply(data,2,{start});return data[0].value+data[{start}].value;}}')
+            manifest = self.manifest(f'record alias modules {start}', [caller, provider])
+            for target in ('elf', 'pe', 'macho'):
+                with self.subTest(target=target, start=start):
+                    self.build(target, manifest)
+                    if start == 2:
+                        self.verify(target)
+                    elif target == 'elf' and sys.platform.startswith('linux'):
+                        result = subprocess.run([str(self.output(target))], cwd=self.directory,
+                                                capture_output=True, timeout=15)
+                        self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
+
     def test_separate_modules_preserve_both_loan_kinds_in_a_mixed_result(self):
         layout = 'struct Packet { pub read:&[u32]; pub write:&mut [u32]; }'
         provider = self.source('mixed slice provider', layout

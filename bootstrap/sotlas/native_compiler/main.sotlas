@@ -843,7 +843,7 @@ pub fn sotlas_native_compile_object(
 ) -> bool {
     if out_length == null { return false; }
     unsafe { *out_length = 0; }
-    if source == null || len == 0 || output == null || capacity == 0 || len > 2097152 {
+    if source == null || len == 0 || output == null || capacity == 0 || len > 3145728 {
         return false;
     }
 

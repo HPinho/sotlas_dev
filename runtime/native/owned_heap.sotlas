@@ -8,6 +8,8 @@ static mut word_epochs:[u64;32]=0;
 static mut word_keys:[u64;32]=0;
 
 pub struct NativeHeapWords { slot:usize; generation:u64; length:usize; }
+// Created and opened only by the compiler's consuming heap operations.
+pub struct NativeHeapBox { address:usize; }
 pub enum NativeHeapWordRead { Value(u64), Invalid }
 
 pub fn native_owned_record_allocate(size:usize)->*mut u8 {

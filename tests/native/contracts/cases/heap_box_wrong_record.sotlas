@@ -1,0 +1,12 @@
+module heap_box_wrong_record;
+import sotlas::runtime::owned_heap::*;
+
+struct First { pub value:u64; }
+struct Second { pub value:u64; }
+fn close(owner:sole First)->void {}
+pub fn main_entry()->u32 {
+    let first:sole First=First{value:42};
+    let boxed:sole NativeHeapBox=heap_pack(first,close);
+    let second:sole Second=heap_unpack(boxed);
+    return second.value as u32;
+}

@@ -73,7 +73,7 @@ static mut driver_macho_target: [u8; 1] = 0;
 // Opt-in resolved projects retain their raw source while producing an ordered,
 // import-free stream in driver_source_bytes for the certified compiler core.
 // 64 modules maximum, two megabytes of combined input, no host allocators.
-static mut driver_project_raw: [u8; 2097152] = 0;
+static mut driver_project_raw: [u8; 3145728] = 0;
 static mut driver_project_starts: [usize; 64] = 0;
 static mut driver_project_lengths: [usize; 64] = 0;
 static mut driver_module_starts: [usize; 64] = 0;
@@ -321,8 +321,8 @@ fn driver_map_path(file:usize,path:*const u8)->bool {
 fn driver_map_add(position:usize,length:usize,raw:usize,file:usize)->bool {
     if length==0{return true;}
     let count:usize=unsafe{driver_map_count[0]};
-    if count>=8192 || file>=64 || position>=2097152 || length>2097152-position
-        || raw>=2097152 || length>2097152-raw{return false;}
+    if count>=8192 || file>=64 || position>=3145728 || length>3145728-position
+        || raw>=3145728 || length>3145728-raw{return false;}
     unsafe{driver_map_starts[count]=position;driver_map_lengths[count]=length;
         driver_map_raw_starts[count]=raw;driver_map_files[count]=file;driver_map_count[0]=count+1;}
     return true;
@@ -822,7 +822,7 @@ fn driver_resolve_order(file_count: usize) -> bool {
 fn driver_copy_project_slice(source: *const u8, first: usize, last: usize) -> bool {
     if first > last { return false; }
     let position: usize = unsafe { *(driver_resolved_length as *const usize) };
-    if position >= 2097152 || last - first >= 2097152 - position {
+    if position >= 3145728 || last - first >= 3145728 - position {
         return false;
     }
     if !driver_map_add(position,last-first,first,unsafe{driver_map_current_file[0]}) { return false; }
@@ -864,7 +864,7 @@ fn driver_resolve_append_file(source: *const u8, file: usize) -> bool {
     }
     let destination: *mut u8 = unsafe { driver_source_bytes as *mut u8 };
     let position: usize = unsafe { *(driver_resolved_length as *const usize) };
-    if position >= 2097151 || !driver_map_add(position,1,start+length,file) { return false; }
+    if position >= 3145727 || !driver_map_add(position,1,start+length,file) { return false; }
     unsafe {
         *(destination + position) = 10;
         *(driver_resolved_length as *mut usize) = position + 1;
@@ -1064,8 +1064,9 @@ fn driver_compile_discovered(argc: u64, argv: *const *const u8,
         if opened < 0 { return fail(2); }
         let descriptor: u64 = opened as u64;
         let start: usize = position;
-        while position < 2097152 {
-            let available: u64 = 2097152 - position;
+        let limit:usize=if compiler_entry { 3145728 } else { 2097152 };
+        while position < limit {
+            let available: u64 = (limit-position) as u64;
             let count: i64 = windows_read(descriptor, unsafe { source + position }, available);
             if count == -4 { continue; }
             if count < 0 { let closed: i64 = windows_close(descriptor); return fail(3); }
@@ -1073,7 +1074,7 @@ fn driver_compile_discovered(argc: u64, argv: *const *const u8,
             position = position + (count as usize);
         }
         let closed: i64 = windows_close(descriptor);
-        if closed < 0 || position == start || position >= 2097151 { return fail(3); }
+        if closed < 0 || position == start || position >= limit-1 { return fail(3); }
         let length: usize = position - start;
         unsafe {
             *(driver_project_starts as *mut usize + file) = start;
@@ -1183,8 +1184,9 @@ fn driver_compile_project(
         let input_fd: u64 = opened as u64;
         let before_file: usize = source_length;
         unsafe{driver_project_starts[file]=before_file;}
-        while source_length < 2097152 {
-            let available: u64 = 2097152 - source_length;
+        let limit:usize=if compiler_entry { 3145728 } else { 2097152 };
+        while source_length < limit {
+            let available: u64 = (limit-source_length) as u64;
             let got: i64 = windows_read(
                 input_fd, unsafe { source + source_length }, available
             );
@@ -1198,7 +1200,7 @@ fn driver_compile_project(
         }
         let closed: i64 = windows_close(input_fd);
         // The separator is included in the bounded combined source size.
-        if closed < 0 || source_length == before_file || source_length >= 2097151 {
+        if closed < 0 || source_length == before_file || source_length >= limit-1 {
             return fail(3);
         }
         unsafe{driver_project_lengths[file]=source_length-before_file;}

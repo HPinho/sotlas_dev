@@ -1,0 +1,14 @@
+module heap_box_duplicate;
+import sotlas::runtime::owned_heap::*;
+
+struct Packet { pub value:u64; }
+fn close(owner:sole Packet)->void {}
+pub fn main_entry()->u32 {
+    let packet:sole Packet=Packet{value:42};
+    let boxed:sole NativeHeapBox=heap_pack(packet,close);
+    let first:sole Packet=heap_unpack(boxed);
+    let second:sole Packet=heap_unpack(boxed);
+    close(first);
+    close(second);
+    return 0;
+}

@@ -1,0 +1,30 @@
+module heap_box_records;
+import sotlas::runtime::owned_heap::*;
+
+struct Tag { pub high:u64; pub low:u32; }
+struct Packet { pub header:Tag; pub values:[u32;2]; }
+static mut closed:u32=0;
+
+fn close(owner:sole Packet)->void { unsafe { closed=closed+owner.values[0]; } }
+fn make()->sole NativeHeapBox {
+    let owner:sole Packet=Packet{header:Tag{high:42,low:7},values:[3,4]};
+    let boxed:sole NativeHeapBox=heap_pack(owner,close);
+    return boxed;
+}
+fn dispatch(owner:sole NativeHeapBox)->sole NativeHeapBox { return owner; }
+fn finish(boxed:sole NativeHeapBox)->u32 {
+    using close let packet:sole Packet=heap_unpack(boxed);
+    if packet.header.high!=42 || packet.header.low!=7 || packet.values[1]!=4 { return 1; }
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let mut iteration:u32=0;
+    while iteration<70 {
+        let original:sole NativeHeapBox=make();
+        let forwarded:sole NativeHeapBox=dispatch(original);
+        if finish(forwarded)!=0 { return 1; }
+        iteration=iteration+1;
+    }
+    if unsafe{closed}!=210 { return 2; }
+    return 0;
+}
