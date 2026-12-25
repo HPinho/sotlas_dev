@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1530](https://github.com/HPinho/sotlas_dev/actions/runs/51459251171)
-passed for `19356f7b51e55a4d3430883ea1bbd42889f4b44b`.
+[CI #1532](https://github.com/HPinho/sotlas_dev/actions/runs/51606142463)
+passed for `2258d76f2380dcbc8ce818a48dabad2bed445dc3`.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
@@ -179,6 +179,7 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Facts common to alternative guard paths, immutable loop guards, and range forwarding through calls that return a slice input unchanged.
      - [x] Fresh loop guards for mutable, unaliased endpoint locals and conservative range unions for all compatible origins of a returned mutable slice.
      - [x] Explicit `checked_slice_call` checks evaluated byte ranges after escaped endpoint updates and before handing simultaneous views to an internal function. Any pair with a mutable view must be disjoint. Lexically active loans are still checked statically.
+     - [x] The same range check applies to separately compiled `@slice_abi` void functions with scalar slice arguments. The linker still checks the slice ABI signature, and overlapping arguments trap before entering the callee.
      - [x] A fixed array with an exposed raw address cannot back a safe slice when its statically resolved call graph reaches an unverified boundary. This includes recursive calls, pointer-to-integer forwarding and either order of slice creation and foreign calls. Verified local code with a closed call graph can still use both views.
      - [ ] General effect and alias summaries for calls without a verified contract, including foreign pointer provenance and alias state across arbitrary control flow.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
@@ -199,6 +200,7 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Scoped nested ownership with explicit `sole` fields. A fresh record registered by `using` consumes its incoming owners and destroys the matching leaves in reverse declaration order on scope exit or propagated error.
      - [x] `heap_owned` in a lexical `using` binding publishes a fully initialized record into an atomically claimed heap slot and releases it after nested cleanup. Failed field acquisition rolls back before publication. Pool exhaustion destroys the completed value and runs active cleanup before trapping. Import `sotlas::runtime::owned_heap` for the pool of 32 reusable slots. It supports records up to 1024 bytes with alignment up to 8.
      - [x] Lexical heap bindings can adopt a compatible `sole` value, a factory result declared `sole`, or a successful record payload unwrapped with `?`. An ordinary resource cleanup runs before the heap slot is returned to the pool. Factory errors propagate before claiming a slot.
+     - [x] `NativeHeapWords` is a transferable `sole` heap owner for up to 128 `u64` elements. Functions can return it, forward it by move and close it explicitly outside `using`. The runtime checks bounds and allocation generation without exposing the backing address. Reallocated elements start at zero.
      - [ ] General typed heap owners that can escape their lexical scope, with dynamic allocation and lifetimes across objects and modules.
 
 ### Remaining priorities

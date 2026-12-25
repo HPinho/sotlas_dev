@@ -1,5 +1,7 @@
 """Whole native source-list builds, independent compilation and artifact safety."""
 import os
+import signal
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -114,6 +116,28 @@ class NativeModuleBuildTests(unittest.TestCase):
             with self.subTest(target=target):
                 self.build(target, manifest)
                 self.verify(target)
+
+    def test_checked_alias_boundary_executes_for_separately_compiled_slices(self):
+        provider = self.source('checked alias provider',
+            '@slice_abi pub fn write(left:&mut [u32],right:&mut [u32])->void {'
+            'left[0]=20;right[0]=22;}')
+        for start in (1, 2):
+            caller = self.source(f'checked alias caller {start}',
+                '@slice_abi fn write(left:&mut [u32],right:&mut [u32])->void;'
+                'fn apply(data:&mut [u32],end:usize,start:usize)->void {'
+                'checked_slice_call(write(data[..end],data[start..]));}'
+                'pub fn main_entry()->u32 { let mut data:[u32;3]=[0,0,0];'
+                f'apply(data,2,{start});return data[0]+data[{start}];}}')
+            manifest = self.manifest(f'checked alias modules {start}', [caller, provider])
+            for target in ('elf', 'pe', 'macho'):
+                with self.subTest(target=target, start=start):
+                    self.build(target, manifest)
+                    if start == 2:
+                        self.verify(target)
+                    elif target == 'elf' and sys.platform.startswith('linux'):
+                        result = subprocess.run([str(self.output(target))], cwd=self.directory,
+                                                capture_output=True, timeout=15)
+                        self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
 
     def test_separate_modules_preserve_both_loan_kinds_in_a_mixed_result(self):
         layout = 'struct Packet { pub read:&[u32]; pub write:&mut [u32]; }'

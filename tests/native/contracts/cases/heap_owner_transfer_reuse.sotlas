@@ -1,0 +1,10 @@
+module heap_owner_transfer_reuse;
+import sotlas::runtime::owned_heap::*;
+
+fn consume(owner:sole NativeHeapWords)->void { native_heap_words_close(owner); }
+pub fn main_entry()->u32 {
+    let owner:sole NativeHeapWords=native_heap_words_open(1);
+    consume(owner);
+    if native_heap_words_ready(owner) { return 1; }
+    return 0;
+}

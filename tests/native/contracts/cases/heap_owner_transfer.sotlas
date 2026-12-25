@@ -1,0 +1,48 @@
+module heap_owner_transfer;
+import sotlas::runtime::owned_heap::*;
+
+fn start(value:u64)->sole NativeHeapWords {
+    let owner:sole NativeHeapWords=native_heap_words_open(128);
+    native_heap_words_write(owner,127,value);
+    return owner;
+}
+
+fn forward(owner:sole NativeHeapWords)->sole NativeHeapWords {
+    native_heap_words_write(owner,0,20);
+    return owner;
+}
+
+fn finish(owner:sole NativeHeapWords)->u64 {
+    let mut result:u64=0;
+    match native_heap_words_read(owner,0) {
+        NativeHeapWordRead::Value(value) => { result=value; },
+        NativeHeapWordRead::Invalid => {},
+    }
+    match native_heap_words_read(owner,127) {
+        NativeHeapWordRead::Value(value) => { result=result+value; },
+        NativeHeapWordRead::Invalid => {},
+    }
+    if native_heap_words_write(owner,128,99) { result=0; }
+    native_heap_words_close(owner);
+    return result;
+}
+
+pub fn main_entry()->u32 {
+    let mut repeat:u32=0;
+    while repeat<40 {
+        let first:sole NativeHeapWords=start(22);
+        let second:sole NativeHeapWords=forward(first);
+        if finish(second)!=42 { return 1; }
+        let empty:sole NativeHeapWords=native_heap_words_open(128);
+        match native_heap_words_read(empty,127) {
+            NativeHeapWordRead::Value(value) => { if value!=0 { return 2; } },
+            NativeHeapWordRead::Invalid => { return 3; },
+        }
+        native_heap_words_close(empty);
+        repeat=repeat+1;
+    }
+    let unavailable:sole NativeHeapWords=native_heap_words_open(129);
+    if native_heap_words_ready(unavailable) { return 4; }
+    native_heap_words_close(unavailable);
+    return 0;
+}

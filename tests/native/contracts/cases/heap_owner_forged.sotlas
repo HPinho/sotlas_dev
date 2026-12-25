@@ -1,0 +1,8 @@
+module heap_owner_forged;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let forged:sole NativeHeapWords=NativeHeapWords{slot:0,generation:1,length:128};
+    native_heap_words_close(forged);
+    return 0;
+}

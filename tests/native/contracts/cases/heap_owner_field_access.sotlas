@@ -1,0 +1,9 @@
+module heap_owner_field_access;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let owner:sole NativeHeapWords=native_heap_words_open(1);
+    let identity:usize=owner.slot;
+    native_heap_words_close(owner);
+    return identity as u32;
+}

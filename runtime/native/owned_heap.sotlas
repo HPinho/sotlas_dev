@@ -4,6 +4,11 @@ module sotlas::runtime::owned_heap;
 // compiler keeps each address private until its consuming cleanup completes.
 static mut record_slots:[u64;4096]=0;
 static mut record_claims:[u64;32]=0;
+static mut word_epochs:[u64;32]=0;
+static mut word_keys:[u64;32]=0;
+
+pub struct NativeHeapWords { slot:usize; generation:u64; length:usize; }
+pub enum NativeHeapWordRead { Value(u64), Invalid }
 
 pub fn native_owned_record_allocate(size:usize)->*mut u8 {
     if size==0 || size>1024 { return null; }
@@ -30,4 +35,67 @@ pub fn native_owned_record_release(address:*mut u8)->void {
     if offset>=32768 || offset%1024!=0 { return; }
     let claims:*mut u64=unsafe{record_claims as *mut u64};
     unsafe{__atomic_store_u64(claims+offset/1024,0);}
+}
+
+fn native_heap_word_address(slot:usize)->*mut u64 {
+    let storage:*mut u64=unsafe{record_slots as *mut u64};
+    return unsafe{storage+slot*128};
+}
+
+// The address stays in the runtime. Programs transfer the sole handle.
+pub fn native_heap_words_open(length:usize)->sole NativeHeapWords {
+    let mut owner:NativeHeapWords=NativeHeapWords{slot:32,generation:0,length:0};
+    if length==0 || length>128 { return owner; }
+    let block:*mut u8=native_owned_record_allocate(length*8);
+    if block==null { return owner; }
+    let base:usize=unsafe{(record_slots as *mut u64) as usize};
+    let address:usize=unsafe{block as usize};
+    let slot:usize=(address-base)/1024;
+    let epochs:*mut u64=unsafe{word_epochs as *mut u64};
+    let generation:u64=unsafe{__atomic_load_u64(epochs+slot)};
+    if generation==18446744073709551615 {
+        native_owned_record_release(block);
+        return owner;
+    }
+    let location:*mut u64=native_heap_word_address(slot);
+    let mut index:usize=0;
+    while index<length {
+        unsafe{*(location+index)=0;}
+        index=index+1;
+    }
+    let keys:*mut u64=unsafe{word_keys as *mut u64};
+    unsafe {
+        __atomic_store_u64(epochs+slot,generation+1);
+        __atomic_store_u64(keys+slot,generation+1);
+    }
+    owner=NativeHeapWords{slot:slot,generation:generation+1,length:length};
+    return owner;
+}
+
+pub fn native_heap_words_ready(owner:direct NativeHeapWords)->bool {
+    if owner.slot>=32 || owner.generation==0 || owner.length==0 || owner.length>128 { return false; }
+    let keys:*mut u64=unsafe{word_keys as *mut u64};
+    return unsafe{__atomic_load_u64(keys+owner.slot)}==owner.generation;
+}
+
+pub fn native_heap_words_read(owner:direct NativeHeapWords,index:usize)->NativeHeapWordRead {
+    if !native_heap_words_ready(owner) || index>=owner.length { return NativeHeapWordRead::Invalid; }
+    let data:*mut u64=native_heap_word_address(owner.slot);
+    return NativeHeapWordRead::Value(unsafe{*(data+index)});
+}
+
+pub fn native_heap_words_write(owner:direct NativeHeapWords,index:usize,value:u64)->bool {
+    if !native_heap_words_ready(owner) || index>=owner.length { return false; }
+    let data:*mut u64=native_heap_word_address(owner.slot);
+    unsafe{*(data+index)=value;}
+    return true;
+}
+
+pub fn native_heap_words_close(owner:sole NativeHeapWords)->void {
+    if !native_heap_words_ready(owner) { return; }
+    let keys:*mut u64=unsafe{word_keys as *mut u64};
+    if unsafe{__atomic_cmpxchg_u64(keys+owner.slot,owner.generation,0)}!=owner.generation { return; }
+    let data:*mut u64=native_heap_word_address(owner.slot);
+    let address:usize=unsafe{data as usize};
+    native_owned_record_release(unsafe{address as *mut u8});
 }

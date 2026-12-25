@@ -4370,11 +4370,12 @@ fn link_elf64_image_layout(
         object_index = object_index + 1;
     }
 
-    let mut global_object: [u32; 1024] = 0;
-    let mut global_name: [usize; 1024] = 0;
-    let mut global_symbol: [u32; 1024] = 0;
-    let mut global_address: [u64; 1024] = 0;
-    let mut global_weak: [u8; 1024] = 0;
+    // PE adds import-bridge symbols on top of the compiler's own globals.
+    let mut global_object: [u32; 2048] = 0;
+    let mut global_name: [usize; 2048] = 0;
+    let mut global_symbol: [u32; 2048] = 0;
+    let mut global_address: [u64; 2048] = 0;
+    let mut global_weak: [u8; 2048] = 0;
     let mut global_count: u32 = 0;
     object_index = 0;
     while object_index < object_count {
@@ -4397,7 +4398,7 @@ fn link_elf64_image_layout(
             let name: u32 = get_u32(object, length, symbol);
             if (info & 15) == 6 || shndx == 65522 { return false; }
             if (bind == 1 || bind == 2) && shndx != 0 {
-                if name == 0 || name as usize >= strings_size || global_count >= 1024 { return false; }
+                if name == 0 || name as usize >= strings_size || global_count >= 2048 { return false; }
                 let mut address: u64 = get_u64(object, length, symbol + 8);
                 if shndx != 65521 {
                     if shndx >= section_count || section_kind[(object_index * 32 + shndx) as usize] == 0 { return false; }
