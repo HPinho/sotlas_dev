@@ -465,8 +465,10 @@ pass slice_resource_heap_tree cases/slice_resource_heap_tree.sotlas
 pass slice_resource_typed_heap cases/slice_resource_typed_heap.sotlas
 pass heap_owned_factory cases/heap_owned_factory.sotlas
 pass heap_owner_transfer cases/heap_owner_transfer.sotlas
+pass heap_owner_resize cases/heap_owner_resize.sotlas
 pass heap_box_records cases/heap_box_records.sotlas
 pass heap_box_nested_cleanup cases/heap_box_nested_cleanup.sotlas
+pass heap_box_implicit_cleanup cases/heap_box_implicit_cleanup.sotlas
 reject heap_box_deferred_reuse cases/heap_box_deferred_reuse.sotlas
 pass foreign_pointer_ranges cases/foreign_pointer_ranges.sotlas
 trap heap_box_wrong_record cases/heap_box_wrong_record.sotlas
@@ -498,3 +500,4 @@ pass slice_checked_call_empty cases/slice_checked_call_empty.sotlas
 reject slice_foreign_retained_pointer cases/slice_foreign_retained_pointer.sotlas
 reject slice_foreign_forwarded_pointer cases/slice_foreign_forwarded_pointer.sotlas
 reject slice_foreign_integer_alias cases/slice_foreign_integer_alias.sotlas
+reject slice_foreign_view_address cases/slice_foreign_view_address.sotlas

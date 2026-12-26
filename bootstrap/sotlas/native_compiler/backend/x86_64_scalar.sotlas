@@ -7596,7 +7596,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
 }
 
 fn elf_integer_abi_signature(object: *const u8, length: usize, at: usize, name:usize) -> bool {
-    let prefix:*const u8="__sotlas_slice_v1_";
+    let prefix:*const u8="__sotlas_slice_v2_";
     if name<length && length-name>=18 {
         let mut position:usize=0;
         while position<18 && unsafe{*(object+name+position)}==unsafe{*(prefix+position)} { position+=1; }

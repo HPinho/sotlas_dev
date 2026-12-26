@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1536](https://github.com/HPinho/sotlas_dev/actions/runs/51862160533)
-passed for `4ab81256709fa3b62fcbef3bd83a9931c832ce56`.
+[CI #1539](https://github.com/HPinho/sotlas_dev/actions/runs/51942588679)
+passed for `fd75705a330b2a412eda824f019d90199e9aa410`.
 
 Compiler builds can read up to 3 MiB of project source. The single-file
 `--compiler` and `--compiler-object` modes use the same bound as the hosted
@@ -186,6 +186,7 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] The same range check applies to separately compiled `@slice_abi` void functions with scalar slice arguments. The linker still checks the slice ABI signature, and overlapping arguments trap before entering the callee.
      - [x] Checked calls also accept pointer-free record slices and interleaved scalar values. The byte-range check uses the full element stride, including layout padding. Scalar arguments do not participate in the range comparisons.
      - [x] `native_foreign_ranges_disjoint` validates raw half-open ranges in bytes for explicit use at pointer call sites. It rejects nonempty null ranges and address overflow. Allocation validity, lifetime and callee effects remain caller obligations.
+     - [x] A typed slice binding or its element cannot be converted to an untracked raw address. The compiler checks the call graph of a `@slice_abi` provider for unchecked foreign declarations. Version 2 linker symbols require both sides to use the verified provider contract.
      - [x] A fixed array with an exposed raw address cannot back a safe slice when its statically resolved call graph reaches an unverified boundary. This includes recursive calls, pointer-to-integer forwarding and either order of slice creation and foreign calls. Verified local code with a closed call graph can still use both views.
      - [ ] General effect and alias summaries for calls without a verified contract, including foreign pointer provenance and alias state across arbitrary control flow.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
@@ -207,9 +208,11 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] `heap_owned` in a lexical `using` binding publishes a fully initialized record into an atomically claimed heap slot and releases it after nested cleanup. Failed field acquisition rolls back before publication. Pool exhaustion destroys the completed value and runs active cleanup before trapping. Import `sotlas::runtime::owned_heap` for the pool of 32 reusable slots. It supports records up to 1024 bytes with alignment up to 8.
      - [x] Lexical heap bindings can adopt a compatible `sole` value, a factory result declared `sole`, or a successful record payload unwrapped with `?`. An ordinary resource cleanup runs before the heap slot is returned to the pool. Factory errors propagate before claiming a slot.
      - [x] `NativeHeapWords` is a transferable `sole` heap owner for up to 128 `u64` elements. Functions can return it, forward it by move and close it explicitly outside `using`. The runtime checks bounds and allocation generation without exposing the backing address. Reallocated elements start at zero.
+     - [x] `native_heap_words_resize` consumes the pointer-backed owner and returns the replacement. Allocation failure returns the original owner, including its contents. Growing zero-initializes the new elements.
      - [x] `heap_pack` transfers a pointer-free `sole` record into an opaque `NativeHeapBox` and accepts a consuming cleanup function for allocation failure. The box can move through calls and returns in one native project. `heap_unpack` consumes the box, checks the project-local nominal type, restores the owner and releases the heap slot.
      - [x] A fresh pointer-free record with nested `sole` fields can be packed with a consuming method selector. Unpacking such a record requires a verified `using` cleanup. `heap_dispose` consumes an unopened box, validates its nominal type and runs nested destructors before freeing its slot. A `defer heap_dispose` takes ownership at registration and runs on both normal return and propagated error.
-     - [ ] Heap owners with arbitrary pointer-backed resources, implicit cleanup of boxes without a registered destructor, and nominal identity across separately compiled objects.
+     - [x] A locally packed box gets implicit scope-exit cleanup when its handle stays in that binding. Explicit unpacking or disposal clears the handle, so the implicit cleanup skips it. Normal exits and propagated errors run the same cleanup.
+     - [ ] Heap owners with arbitrary pointer-backed resources, implicit cleanup after transferring a box to another binding or function, and nominal identity across separately compiled objects.
 
 ### Remaining priorities
 

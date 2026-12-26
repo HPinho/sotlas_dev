@@ -1,0 +1,39 @@
+module heap_box_implicit_cleanup;
+import sotlas::runtime::owned_heap::*;
+
+struct Item { pub value:u32; }
+static mut closed:u32=0;
+fn close(item:sole Item)->void { unsafe { closed=closed+item.value; } }
+enum Outcome { Ok, Err(u32) }
+fn fail()->Outcome { return Outcome::Err(7); }
+fn run(mode:u32)->Outcome {
+    let item:sole Item=Item{value:1};
+    let packed:sole NativeHeapBox=heap_pack(item,close);
+    if mode==1 { fail()?; }
+    if mode==2 {
+        using close let restored:sole Item=heap_unpack(packed);
+        if restored.value!=1 { return Outcome::Err(9); }
+        return Outcome::Ok;
+    }
+    if mode==3 {
+        heap_dispose(packed,Item,close);
+        return Outcome::Ok;
+    }
+    if mode==4 {
+        defer heap_dispose(packed,Item,close);
+    }
+    return Outcome::Ok;
+}
+pub fn main_entry()->u32 {
+    let mut index:u32=0;
+    while index<80 {
+        let mode:u32=index%5;
+        match run(mode) {
+            Outcome::Ok => { if mode==1 { return 1; } },
+            Outcome::Err(code) => { if mode!=1 || code!=7 { return 2; } },
+        }
+        if unsafe{closed}!=index+1 { return 3; }
+        index=index+1;
+    }
+    return 0;
+}

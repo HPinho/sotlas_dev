@@ -101,3 +101,24 @@ pub fn native_heap_words_close(owner:sole NativeHeapWords)->void {
     let address:usize=unsafe{data as usize};
     native_owned_record_release(unsafe{address as *mut u8});
 }
+
+// Preserve the caller's allocation if a replacement cannot be claimed.
+pub fn native_heap_words_resize(owner:sole NativeHeapWords,length:usize)->sole NativeHeapWords {
+    if !native_heap_words_ready(owner) || length==owner.length { return owner; }
+    let replacement:sole NativeHeapWords=native_heap_words_open(length);
+    if !native_heap_words_ready(replacement) {
+        native_heap_words_close(replacement);
+        return owner;
+    }
+    let mut count:usize=owner.length;
+    if length<count { count=length; }
+    let source:*mut u64=native_heap_word_address(owner.slot);
+    let destination:*mut u64=native_heap_word_address(replacement.slot);
+    let mut index:usize=0;
+    while index<count {
+        unsafe { *(destination+index)=*(source+index); }
+        index=index+1;
+    }
+    native_heap_words_close(owner);
+    return replacement;
+}

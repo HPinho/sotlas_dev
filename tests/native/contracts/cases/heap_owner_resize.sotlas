@@ -1,0 +1,30 @@
+module heap_owner_resize;
+import sotlas::runtime::owned_heap::*;
+
+fn value(owner:direct NativeHeapWords,index:usize)->u64 {
+    match native_heap_words_read(owner,index) {
+        NativeHeapWordRead::Value(word) => { return word; },
+        NativeHeapWordRead::Invalid => { return 99; },
+    }
+}
+fn run()->u32 {
+    let original:sole NativeHeapWords=native_heap_words_open(2);
+    if !native_heap_words_write(original,1,42) { return 1; }
+    let grown:sole NativeHeapWords=native_heap_words_resize(original,4);
+    if value(grown,1)!=42 || value(grown,3)!=0 { return 2; }
+    let preserved:sole NativeHeapWords=native_heap_words_resize(grown,129);
+    if value(preserved,1)!=42 || value(preserved,3)!=0 { return 3; }
+    let shrunk:sole NativeHeapWords=native_heap_words_resize(preserved,2);
+    if value(shrunk,1)!=42 || value(shrunk,3)!=99 { return 4; }
+    let box:sole NativeHeapBox=heap_pack(shrunk,native_heap_words_close);
+    return 0;
+}
+pub fn main_entry()->u32 {
+    let mut count:u32=0;
+    while count<40 {
+        let result:u32=run();
+        if result!=0 { return result; }
+        count=count+1;
+    }
+    return 0;
+}

@@ -306,6 +306,20 @@ class NativeModuleBuildTests(unittest.TestCase):
                 manifest = self.manifest('invalid signature unit', [source])
                 self.build('pe', manifest, expected=expected)
 
+    def test_slice_boundary_refuses_transitive_unverified_foreign_effects(self):
+        provider = self.source('slice provider with unknown effect',
+            '@extern(C) fn external_probe()->u32;'
+            'fn relay()->u32 { return external_probe(); }'
+            '@slice_abi pub fn inspect(view:&[u32])->u32 { return view[0]+relay(); }'
+            'pub fn main_entry()->u32 { return 42; }')
+        manifest = self.manifest('unchecked imported effect', [provider])
+        for target in ('elf', 'pe', 'macho'):
+            with self.subTest(target=target):
+                output = self.output(target)
+                output.write_bytes(b'previous image')
+                self.build(target, manifest, expected=6)
+                self.assertEqual(output.read_bytes(), b'previous image')
+
     def test_duplicate_public_symbols_are_not_silently_concatenated(self):
         first = self.source('duplicate unit one', 'pub fn main_entry()->u32{return 42;}')
         second = self.source('duplicate unit two', 'pub fn main_entry()->u32{return 1;}')

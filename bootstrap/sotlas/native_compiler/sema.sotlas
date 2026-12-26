@@ -831,6 +831,16 @@ impl Sema {
             if native_atomic_expression(node.kind) && !self.is_in_unsafe_block(nodes,node_count,node_index) {
                 return self.reject_node(node);
             }
+            let mut raw_address:bool=node.kind==AstKind::ExprUnary && node.int_value==92;
+            if node.kind==AstKind::ExprCast && node.first_child!=0 && node.first_child<node_count {
+                let cast_type:usize=unsafe{(*(nodes+node.first_child)).next_sibling};
+                raw_address=self.is_pointer_type_ref(nodes,node_count,cast_type,source,source_len);
+            }
+            if raw_address {
+                let backing:usize=self.slice_raw_place_binding(nodes,node_count,node.first_child,source,source_len);
+                let ref_type:usize=self.binding_type_ref(nodes,node_count,backing);
+                if self.byte_view_type(nodes,node_count,ref_type,source,source_len) { return self.reject_node(node); }
+            }
             if node.kind == AstKind::ExprUnary && node.int_value == 82
                 && !self.is_in_unsafe_block(nodes, node_count, node_index)
                 && !self.expression_is_borrow_deref(
@@ -1017,6 +1027,7 @@ impl Sema {
                             if !self.source_slice_equals(source,source_len,name.str_offset,name.str_len,"native_heap_words_ready",23)
                                 && !self.source_slice_equals(source,source_len,name.str_offset,name.str_len,"native_heap_words_read",22)
                                 && !self.source_slice_equals(source,source_len,name.str_offset,name.str_len,"native_heap_words_write",23)
+                                && !self.source_slice_equals(source,source_len,name.str_offset,name.str_len,"native_heap_words_resize",24)
                                 && !self.source_slice_equals(source,source_len,name.str_offset,name.str_len,"native_heap_words_close",23) {
                                 return self.reject_node(node);
                             }
@@ -1913,7 +1924,7 @@ impl Sema {
         if self.byte_view_array(nodes,count,index,source,length)==0 { return 0; }
         let scope:usize=self.slice_enclosing_function(nodes,count,binding);
         if scope==0 || (!self.slice_backing_no_raw_address(nodes,count,scope,binding,source,length,0)
-            && self.slice_scope_unverified_call(nodes,count,scope,source,length)) { return 0; }
+            && self.slice_scope_unverified_call(nodes,count,scope,source,length,false)) { return 0; }
         return self.slice_scalar_type(nodes,count,typ,source,length,true);
     }
 
@@ -1955,15 +1966,15 @@ impl Sema {
     }
 
     pub fn slice_scope_unverified_call(self:&Self,nodes:*const AstNode,count:usize,scope:usize,
-        source:*const u8,length:usize)->bool {
+        source:*const u8,length:usize,checked_imports:bool)->bool {
         let mut seen:[usize;256]=0;
         let mut used:usize=0;
         return self.slice_scan_call_graph(nodes,count,scope,source,length,
-            unsafe{seen as *mut usize},unsafe{(&mut used) as *mut usize},0);
+            unsafe{seen as *mut usize},unsafe{(&mut used) as *mut usize},0,checked_imports);
     }
 
     pub fn slice_scan_call_graph(self:&Self,nodes:*const AstNode,count:usize,index:usize,
-        source:*const u8,length:usize,seen:*mut usize,used:*mut usize,depth:usize)->bool {
+        source:*const u8,length:usize,seen:*mut usize,used:*mut usize,depth:usize,checked_imports:bool)->bool {
         if index==0 || index>=count || depth>=128 { return true; }
         let node:AstNode=unsafe{*(nodes+index)};
         if node.kind==AstKind::FnDecl {
@@ -1979,19 +1990,21 @@ impl Sema {
             while part!=0 && part<count {
                 let member:AstNode=unsafe{*(nodes+part)};
                 if member.kind==AstKind::Block {
-                    return self.slice_scan_call_graph(nodes,count,part,source,length,seen,used,depth+1);
+                    return self.slice_scan_call_graph(nodes,count,part,source,length,seen,used,depth+1,checked_imports);
                 }
                 part=member.next_sibling;
             }
-            return true;
+            return !(checked_imports && node.int_value==2 && part==0);
         }
         if node.kind==AstKind::ExprCall {
             let function:usize=self.ownership_called_function(nodes,count,index,source,length);
-            if function!=0 && self.slice_scan_call_graph(nodes,count,function,source,length,seen,used,depth+1) { return true; }
+            if function!=0 && self.slice_scan_call_graph(nodes,count,function,source,length,seen,used,depth+1,checked_imports) {
+                return true;
+            }
         }
         let mut child:usize=node.first_child;
         while child!=0 && child<count {
-            if self.slice_scan_call_graph(nodes,count,child,source,length,seen,used,depth+1) { return true; }
+            if self.slice_scan_call_graph(nodes,count,child,source,length,seen,used,depth+1,checked_imports) { return true; }
             child=unsafe{(*(nodes+child)).next_sibling};
         }
         return child!=0;
@@ -2180,6 +2193,9 @@ impl Sema {
                     slice_result=true;
                     has_slice=true;
                 }
+            } else if node.kind==AstKind::Block
+                && self.slice_scope_unverified_call(nodes,count,function,source,length,true) {
+                return false;
             }
             child=node.next_sibling;
         }
@@ -5953,6 +5969,30 @@ impl Sema {
         if self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"heap_unpack",11) { return 2; }
         if self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"heap_dispose",12) { return 3; }
         return 0;
+    }
+
+    // Moving the opaque handle to another binding or caller transfers the
+    // cleanup obligation. Only the consuming local box operations can leave
+    // the original binding responsible for a conditional scope-exit drop.
+    pub fn heap_box_is_local(self:&Self,nodes:*const AstNode,count:usize,binding:usize,
+        source:*const u8,length:usize)->bool {
+        let scope:usize=self.slice_enclosing_function(nodes,count,binding);
+        if scope==0 { return false; }
+        let owner:AstNode=unsafe{*(nodes+binding)};
+        let mut index:usize=binding+1;
+        while index<count {
+            let node:AstNode=unsafe{*(nodes+index)};
+            if node.kind==AstKind::FnDecl || node.kind==AstKind::TrapfnDecl { break; }
+            if node.kind==AstKind::ExprIdent && self.same_source_text(source,length,node,owner)
+                && self.find_visible_binding(nodes,count,index,source,length)==binding {
+                let operation:u32=self.heap_box_operation(nodes,count,node.parent,source,length);
+                if operation!=2 && operation!=3 { return false; }
+                let callee:usize=unsafe{(*(nodes+node.parent)).first_child};
+                if unsafe{(*(nodes+callee)).next_sibling}!=index { return false; }
+            }
+            index=index+1;
+        }
+        return true;
     }
 
     pub fn heap_box_record(self:&Self,nodes:*const AstNode,count:usize,call:usize,

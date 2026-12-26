@@ -3525,7 +3525,7 @@ impl ScalarLowering {
     }
 
     pub fn slice_abi_symbol(mut self:&mut Self,name:TargetSourceSlice,function:usize)->TargetSourceSlice {
-        let prefix:*const u8="__sotlas_slice_v1_";
+        let prefix:*const u8="__sotlas_slice_v2_";
         let start:usize=unsafe{g_extended_len};
         if start>TARGET_EXTENDED_SOURCE_CAPACITY || TARGET_EXTENDED_SOURCE_CAPACITY-start<4096 {
             return TargetSourceSlice::empty();
@@ -9892,8 +9892,10 @@ impl ScalarLowering {
             let payload:u32=self.payload_address(place,8,call);
             value=self.allocate_struct(record,call);
             let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
+            let empty:u32=self.byte_view_count(0,call);
             if value==0 || payload==0 || !self.cfg_copy_fields(value,payload,record,0,0,call,0)
-                || !self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,call) { return self.reject(call); }
+                || !self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,call)
+                || !self.cfg_store(input,empty,TargetTypeTag::U64,call) { return self.reject(call); }
         }
         let local:AstNode=unsafe{*(self.nodes+binding)};
         let slot:usize=self.local_count;
@@ -9905,6 +9907,16 @@ impl ScalarLowering {
         self.local_array_types[slot]=0;
         self.local_array_counts[slot]=0;
         self.local_count=slot+1;
+        if sem.heap_box_operation(self.nodes,self.node_count,call,self.source,self.source_len)==1
+            && sem.heap_box_is_local(self.nodes,self.node_count,binding,self.source,self.source_len) {
+            let cleanup:usize=self.defer_count;
+            if cleanup>=128 { return self.reject(call); }
+            self.defer_nodes[cleanup]=call;
+            self.defer_locals[cleanup]=self.local_count;
+            self.defer_acquired_addresses[cleanup]=value;
+            self.defer_acquired_fields[cleanup]=0;
+            self.defer_count=cleanup+1;
+        }
         return self.mark_value_domain(value,typ);
     }
 
@@ -9955,8 +9967,39 @@ impl ScalarLowering {
         let payload:u32=self.payload_address(place,8,call);
         let nested:bool=sem.owned_cleanup_leaf(self.nodes,self.node_count,nominal,self.source,self.source_len,0)!=0;
         let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
+        let empty:u32=self.byte_view_count(0,call);
         return place!=0 && payload!=0 && self.cfg_destroy_box_value(payload,record,nested,selector,call)
-            && self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,call);
+            && self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,call)
+            && self.cfg_store(input,empty,TargetTypeTag::U64,call);
+    }
+
+    pub fn cfg_drop_local_box(mut self:&mut Self,call:usize,input:u32)->bool {
+        let sem:Sema=Sema::new();
+        let nominal:usize=sem.heap_box_record(self.nodes,self.node_count,call,self.source,self.source_len);
+        if nominal==0 { return false; }
+        let typ:AstNode=unsafe{*(self.nodes+nominal)};
+        let record:u32=self.find_struct(typ.str_offset,typ.str_len);
+        let tag:u32=self.byte_view_count(record as usize,call);
+        let address:u32=self.cfg_payload_load(input,TargetTypeTag::U64,call);
+        let empty:u32=self.byte_view_count(0,call);
+        let drop:u32=self.cfg_reserve_block();
+        let done:u32=self.cfg_reserve_block();
+        if record==0 || tag==0 || address==0 || !self.query_branch(address,empty,86,done,drop,call) { return false; }
+        self.cfg_begin(drop);
+        let place:u32=self.cfg_open_heap_box(input,tag,call,0,0,false);
+        if place==0 { return false; }
+        let payload:u32=self.payload_address(place,8,call);
+        let callee:usize=unsafe{(*(self.nodes+call)).first_child};
+        let operand:usize=unsafe{(*(self.nodes+callee)).next_sibling};
+        let selector:usize=unsafe{(*(self.nodes+operand)).next_sibling};
+        let nested:bool=sem.owned_cleanup_leaf(self.nodes,self.node_count,nominal,self.source,self.source_len,0)!=0;
+        let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
+        if payload==0 || !self.cfg_destroy_box_value(payload,record,nested,selector,call)
+            || !self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,call)
+            || !self.cfg_store(input,empty,TargetTypeTag::U64,call)
+            || !self.cfg_jump(done,call) { return false; }
+        self.cfg_begin(done);
+        return true;
     }
 
     pub fn cfg_destroy_nested_array(mut self:&mut Self,array:u32,record:u32,count:usize,leaf:u32,
@@ -10105,7 +10148,10 @@ impl ScalarLowering {
             let sem:Sema=Sema::new();
             let elements:usize=sem.element_cleanup_count(self.nodes,self.node_count,payload,self.source,self.source_len);
             let destructor:usize=sem.heap_drop_destructor(self.nodes,self.node_count,payload,self.source,self.source_len);
-            if self.defer_acquired_addresses[cursor]!=0 {
+            if self.defer_acquired_addresses[cursor]!=0
+                && sem.heap_box_operation(self.nodes,self.node_count,payload,self.source,self.source_len)==1 {
+                valid=self.cfg_drop_local_box(payload,self.defer_acquired_addresses[cursor]);
+            } else if self.defer_acquired_addresses[cursor]!=0 {
                 let address:u32=self.defer_acquired_addresses[cursor];
                 let field:usize=self.defer_acquired_fields[cursor];
                 let record:u32=self.field_struct_ids[field];
@@ -11856,8 +11902,8 @@ impl ScalarLowering {
         let name_check:Sema=Sema::new();
         if fn_name.length>=19 && name_check.source_slice_equals(self.source,unsafe{g_extended_len},
             fn_name.offset,19,"__sotlas_byte_view_",19) { return self.reject(function_index); }
-        if fn_name.length>=18 && name_check.source_slice_equals(self.source,unsafe{g_extended_len},
-            fn_name.offset,18,"__sotlas_slice_v1_",18) { return self.reject(function_index); }
+        if fn_name.length>=16 && name_check.source_slice_equals(self.source,unsafe{g_extended_len},
+            fn_name.offset,16,"__sotlas_slice_v",16) { return self.reject(function_index); }
         let slice_abi:bool=function_node.int_value==2;
         let mut function_is_external: bool = true;
         let mut signature_scan: usize = function_node.first_child;
