@@ -11,8 +11,8 @@ This checkpoint reports executable deliveries and remaining gates separately.
 
 ## Verified CI baseline
 
-[CI #1534](https://github.com/HPinho/sotlas_dev/actions/runs/51783687387)
-passed for `969412bb28bed5f3dfd354d54272e41013c6eb4c`.
+[CI #1536](https://github.com/HPinho/sotlas_dev/actions/runs/51862160533)
+passed for `4ab81256709fa3b62fcbef3bd83a9931c832ce56`.
 
 Compiler builds can read up to 3 MiB of project source. The ordinary native
 program and single-file limits remain 2 MiB. The hosted object producer uses
@@ -185,6 +185,7 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Explicit `checked_slice_call` checks evaluated byte ranges after escaped endpoint updates and before handing simultaneous views to an internal function. Any pair with a mutable view must be disjoint. Lexically active loans are still checked statically.
      - [x] The same range check applies to separately compiled `@slice_abi` void functions with scalar slice arguments. The linker still checks the slice ABI signature, and overlapping arguments trap before entering the callee.
      - [x] Checked calls also accept pointer-free record slices and interleaved scalar values. The byte-range check uses the full element stride, including layout padding. Scalar arguments do not participate in the range comparisons.
+     - [x] `native_foreign_ranges_disjoint` validates raw half-open ranges in bytes for explicit use at pointer call sites. It rejects nonempty null ranges and address overflow. Allocation validity, lifetime and callee effects remain caller obligations.
      - [x] A fixed array with an exposed raw address cannot back a safe slice when its statically resolved call graph reaches an unverified boundary. This includes recursive calls, pointer-to-integer forwarding and either order of slice creation and foreign calls. Verified local code with a closed call graph can still use both views.
      - [ ] General effect and alias summaries for calls without a verified contract, including foreign pointer provenance and alias state across arbitrary control flow.
    - [ ] Slice elements with aggregate or resource layout, stored slice fields
@@ -207,7 +208,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Lexical heap bindings can adopt a compatible `sole` value, a factory result declared `sole`, or a successful record payload unwrapped with `?`. An ordinary resource cleanup runs before the heap slot is returned to the pool. Factory errors propagate before claiming a slot.
      - [x] `NativeHeapWords` is a transferable `sole` heap owner for up to 128 `u64` elements. Functions can return it, forward it by move and close it explicitly outside `using`. The runtime checks bounds and allocation generation without exposing the backing address. Reallocated elements start at zero.
      - [x] `heap_pack` transfers a pointer-free `sole` record into an opaque `NativeHeapBox` and accepts a consuming cleanup function for allocation failure. The box can move through calls and returns in one native project. `heap_unpack` consumes the box, checks the project-local nominal type, restores the owner and releases the heap slot.
-     - [ ] Heap owners with nested resource fields or pointers, automatic cleanup of an unopened box, and nominal identity across separately compiled objects.
+     - [x] A fresh pointer-free record with nested `sole` fields can be packed with a consuming method selector. Unpacking such a record requires a verified `using` cleanup. `heap_dispose` consumes an unopened box, validates its nominal type and runs nested destructors before freeing its slot. A `defer heap_dispose` takes ownership at registration and runs on both normal return and propagated error.
+     - [ ] Heap owners with arbitrary pointer-backed resources, implicit cleanup of boxes without a registered destructor, and nominal identity across separately compiled objects.
 
 ### Remaining priorities
 

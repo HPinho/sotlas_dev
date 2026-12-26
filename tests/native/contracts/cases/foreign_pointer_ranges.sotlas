@@ -1,0 +1,21 @@
+module foreign_pointer_ranges;
+import sotlas::runtime::foreign_ranges::*;
+
+fn write_pair(left:*mut u32,right:*mut u32)->bool {
+    let first:usize=unsafe{left as usize};
+    let second:usize=unsafe{right as usize};
+    if !native_foreign_ranges_disjoint(first,4,second,4) { return false; }
+    unsafe { *left=20; *right=22; }
+    return true;
+}
+pub fn main_entry()->u32 {
+    let mut values:[u32;2]=0;
+    let first:*mut u32=unsafe{values as *mut u32};
+    let second:*mut u32=unsafe{first+1};
+    if write_pair(first,first) || !write_pair(first,second) { return 1; }
+    if values[0]+values[1]!=42 { return 2; }
+    if native_foreign_ranges_disjoint(18446744073709551614,4,8,4) { return 3; }
+    if native_foreign_ranges_disjoint(0,4,8,4) { return 4; }
+    if !native_foreign_ranges_disjoint(0,0,8,4) { return 5; }
+    return 0;
+}

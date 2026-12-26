@@ -2491,9 +2491,16 @@ impl Sema {
                 self.error_col = expression.span.col;
                 return false;
             }
-            if parent.kind==AstKind::ExprCall && self.heap_box_operation(nodes,node_count,parent_index,source,source_len)==1 {
-                let input:usize=unsafe{(*(nodes+parent.first_child)).next_sibling};
-                if input!=0 && input<node_count && unsafe{(*(nodes+input)).next_sibling}==expression_index { return true; }
+            if parent.kind==AstKind::ExprCall {
+                let operation:u32=self.heap_box_operation(nodes,node_count,parent_index,source,source_len);
+                if operation==1 || operation==3 {
+                    let input:usize=unsafe{(*(nodes+parent.first_child)).next_sibling};
+                    if input!=0 && input<node_count {
+                        let selector:usize=unsafe{(*(nodes+input)).next_sibling};
+                        if selector==expression_index || (operation==3 && selector!=0 && selector<node_count
+                            && unsafe{(*(nodes+selector)).next_sibling}==expression_index) { return true; }
+                    }
+                }
             }
         }
         let declaration: usize = self.find_visible_binding(
@@ -5914,11 +5921,12 @@ impl Sema {
             literal=self.heap_owned_value(nodes,count,literal,source,length);
             if literal==0 || !self.type_ref_matches_struct_literal(nodes,count,local.first_child,literal,source,length) { return 0; }
         }
-        if unsafe{(*(nodes+literal)).kind}!=AstKind::ExprStructLiteral { return 0; }
         let registration:AstNode=unsafe{*(nodes+local.next_sibling)};
         if registration.kind!=AstKind::DeferStmt || registration.int_value!=1
             || (self.element_cleanup_count(nodes,count,registration.first_child,source,length)!=1
                 && self.owned_tree_method_root(nodes,count,registration.first_child,source,length)==0) { return 0; }
+        if self.heap_box_operation(nodes,count,literal,source,length)==2 { return literal; }
+        if unsafe{(*(nodes+literal)).kind}!=AstKind::ExprStructLiteral { return 0; }
         if !self.owned_tree_literal_total(nodes,count,literal,0)
             && !self.fallible_owned_tree_literal(nodes,count,literal,source,length,0) { return 0; }
         return literal;
@@ -5943,6 +5951,7 @@ impl Sema {
         if callee.kind!=AstKind::ExprIdent { return 0; }
         if self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"heap_pack",9) { return 1; }
         if self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"heap_unpack",11) { return 2; }
+        if self.source_slice_equals(source,length,callee.str_offset,callee.str_len,"heap_dispose",12) { return 3; }
         return 0;
     }
 
@@ -5954,19 +5963,35 @@ impl Sema {
         if expression.parent==0 || expression.parent>=count { return 0; }
         let binding:AstNode=unsafe{*(nodes+expression.parent)};
         let output:usize=binding.first_child;
-        if binding.kind!=AstKind::LetStmt || binding.int_value!=0 || output==0 || output>=count { return 0; }
-        let output_type:AstNode=unsafe{*(nodes+output)};
-        if output_type.kind!=AstKind::TypeRef || output_type.int_value!=1 || output_type.next_sibling!=call { return 0; }
+        if operation==3 {
+            if binding.kind!=AstKind::Block && (binding.kind!=AstKind::DeferStmt || binding.int_value!=0) { return 0; }
+        } else {
+            if binding.kind!=AstKind::LetStmt || binding.int_value!=0 || output==0 || output>=count { return 0; }
+            let output_type:AstNode=unsafe{*(nodes+output)};
+            if output_type.kind!=AstKind::TypeRef || output_type.int_value!=1 || output_type.next_sibling!=call { return 0; }
+        }
         let argument:usize=unsafe{(*(nodes+expression.first_child)).next_sibling};
         if argument==0 || argument>=count { return 0; }
         let operand:AstNode=unsafe{*(nodes+argument)};
-        if operand.kind!=AstKind::ExprIdent { return 0; }
-        let local:usize=self.find_visible_binding(nodes,count,argument,source,length);
-        let input:usize=self.binding_type_ref(nodes,count,local);
-        if input==0 || unsafe{(*(nodes+input)).int_value}!=1 { return 0; }
+        let literal:bool=operation==1 && operand.kind==AstKind::ExprStructLiteral;
+        let mut input:usize=0;
+        if literal {
+            if !self.owned_tree_literal_total(nodes,count,argument,0) { return 0; }
+            input=argument;
+        } else {
+            if operand.kind!=AstKind::ExprIdent { return 0; }
+            let local:usize=self.find_visible_binding(nodes,count,argument,source,length);
+            input=self.binding_type_ref(nodes,count,local);
+            if input==0 || unsafe{(*(nodes+input)).int_value}!=1 { return 0; }
+        }
         let mut payload:usize=input;
         let mut handle:usize=output;
         if operation==2 { payload=output;handle=input; }
+        if operation==3 {
+            handle=input;
+            payload=operand.next_sibling;
+            if payload==0 || payload>=count || unsafe{(*(nodes+payload)).kind}!=AstKind::ExprIdent { return 0; }
+        }
         let handle_type:AstNode=unsafe{*(nodes+handle)};
         let box_decl:usize=self.cleanup_storage_record(nodes,count,handle,source,length);
         if box_decl==0 || !self.source_slice_equals(source,length,handle_type.str_offset,handle_type.str_len,"NativeHeapBox",13) { return 0; }
@@ -5978,18 +6003,28 @@ impl Sema {
         let word:AstNode=unsafe{*(nodes+address.first_child)};
         if word.int_value!=0 || !self.source_slice_equals(source,length,word.str_offset,word.str_len,"usize",5) { return 0; }
         let record:usize=self.cleanup_storage_record(nodes,count,payload,source,length);
-        if record==0 || self.slice_scalar_type(nodes,count,payload,source,length,true)!=0
-            || !self.ownership_pod_type(nodes,count,payload,source,length,0) { return 0; }
+        if record==0 || self.slice_scalar_type(nodes,count,payload,source,length,true)!=0 { return 0; }
+        let nested:bool=self.owned_cleanup_leaf(nodes,count,record,source,length,0)!=0;
+        if !nested && !self.ownership_pod_type(nodes,count,record,source,length,0) { return 0; }
         let nominal:AstNode=unsafe{*(nodes+record)};
         if self.source_slice_equals(source,length,nominal.str_offset,nominal.str_len,"NativeHeapBox",13) { return 0; }
         if operation==2 {
-            if operand.next_sibling==0 { return record; }
+            if operand.next_sibling==0 && (!nested
+                || self.owned_tree_cleanup(nodes,count,expression.parent,source,length)==call) { return record; }
             return 0;
         }
-        let name:usize=operand.next_sibling;
+        let mut name:usize=operand.next_sibling;
+        if operation==3 { name=unsafe{(*(nodes+payload)).next_sibling}; }
         if name==0 || name>=count { return 0; }
         let symbol:AstNode=unsafe{*(nodes+name)};
         if symbol.kind!=AstKind::ExprIdent || symbol.next_sibling!=0 { return 0; }
+        if nested {
+            let module_index:usize=self.find_enclosing_module(nodes,count,call);
+            if module_index!=0 && (literal || operation==3)
+                && self.owned_tree_method_shape(nodes,count,record,module_index,symbol,source,length,0) { return record; }
+            return 0;
+        }
+        if literal { return 0; }
         let destructor:usize=self.find_module_function(nodes,count,name,source,length);
         if destructor==0 || destructor>=count { return 0; }
         let declaration:AstNode=unsafe{*(nodes+destructor)};
@@ -6184,6 +6219,10 @@ impl Sema {
             if context.kind==AstKind::LetStmt { return self.owned_tree_cleanup(nodes,count,parent,source,length)==literal; }
             if self.heap_owned_value(nodes,count,parent,source,length)==literal {
                 return self.owned_tree_cleanup(nodes,count,context.parent,source,length)==literal;
+            }
+            if self.heap_box_operation(nodes,count,parent,source,length)==1
+                && unsafe{(*(nodes+context.first_child)).next_sibling}==literal {
+                return self.heap_box_record(nodes,count,parent,source,length)!=0;
             }
             if context.kind!=AstKind::StructFieldInit { return false; }
             literal=context.parent;
@@ -8488,9 +8527,10 @@ impl NativeOwnershipCheck {
             let mut sem: Sema = Sema::new();
             let heap_literal:usize=sem.heap_owned_value(self.nodes,self.node_count,node_index,self.source,self.source_len);
             if heap_literal!=0 { return self.expression(heap_literal,take,depth+1); }
-            if sem.heap_box_operation(self.nodes,self.node_count,node_index,self.source,self.source_len)!=0 {
+            let box_operation:u32=sem.heap_box_operation(self.nodes,self.node_count,node_index,self.source,self.source_len);
+            if box_operation!=0 {
                 let input:usize=callee.next_sibling;
-                if !take || sem.heap_box_record(self.nodes,self.node_count,node_index,self.source,self.source_len)==0 {
+                if (box_operation!=3 && !take) || sem.heap_box_record(self.nodes,self.node_count,node_index,self.source,self.source_len)==0 {
                     return self.fail(node_index);
                 }
                 return self.expression(input,true,depth+1);
@@ -8762,7 +8802,9 @@ impl NativeOwnershipCheck {
                 if !self.reserve_using_cleanup(node.first_child) { return 0; }
             } else if node.kind == AstKind::DeferStmt {
                 let sem:Sema=Sema::new();
-                if sem.heap_drop_call(self.nodes,self.node_count,node.first_child,self.source,self.source_len) {
+                if sem.heap_box_operation(self.nodes,self.node_count,node.first_child,self.source,self.source_len)==3 {
+                    if !self.expression(node.first_child,false,0) { return 0; }
+                } else if sem.heap_drop_call(self.nodes,self.node_count,node.first_child,self.source,self.source_len) {
                     if sem.heap_drop_destructor(self.nodes,self.node_count,node.first_child,self.source,self.source_len)==0 {
                         self.fail_reason(node.first_child,5); return 0;
                     }

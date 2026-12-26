@@ -1,0 +1,11 @@
+module sotlas::runtime::foreign_ranges;
+
+// Check half-open byte intervals before a call that uses raw pointers.
+// The caller owns the validity and lifetime of each nonempty allocation.
+pub fn native_foreign_ranges_disjoint(left:usize,left_bytes:usize,right:usize,right_bytes:usize)->bool {
+    let limit:usize=18446744073709551615;
+    if (left_bytes!=0 && left==0) || (right_bytes!=0 && right==0) { return false; }
+    if left_bytes>limit-left || right_bytes>limit-right { return false; }
+    if left_bytes==0 || right_bytes==0 { return true; }
+    return left+left_bytes<=right || right+right_bytes<=left;
+}

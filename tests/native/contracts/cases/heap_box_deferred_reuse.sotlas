@@ -1,0 +1,11 @@
+module heap_box_deferred_reuse;
+import sotlas::runtime::owned_heap::*;
+struct Item { pub value:u32; }
+fn close(owner:sole Item)->void {}
+pub fn main_entry()->u32 {
+    let item:sole Item=Item{value:42};
+    let box:sole NativeHeapBox=heap_pack(item,close);
+    defer heap_dispose(box,Item,close);
+    let unpacked:sole Item=heap_unpack(box);
+    return unpacked.value;
+}
