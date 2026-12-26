@@ -27,6 +27,7 @@ fn discard(owner:sole NativeHeapBox,early:bool)->Status {
 fn open(owner:sole NativeHeapBox)->void {
     using .close let tree:sole Tree=heap_unpack(owner);
 }
+fn implicit(owner:sole NativeHeapBox)->void {}
 pub fn main_entry()->u32 {
     let mut index:u32=0;
     while index<40 {
@@ -49,6 +50,11 @@ pub fn main_entry()->u32 {
         let immediate:sole NativeHeapBox=make();
         heap_dispose(immediate,Tree,close);
         if unsafe{trace}!=31313131 { return 7; }
+        unsafe{trace=0;}
+        let transferred:sole NativeHeapBox=make();
+        if unsafe{trace}!=0 { return 8; }
+        implicit(transferred);
+        if unsafe{trace}!=31 { return 9; }
         index=index+1;
     }
     return 0;

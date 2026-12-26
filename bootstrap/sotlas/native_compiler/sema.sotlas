@@ -913,6 +913,8 @@ impl Sema {
                 && !self.resource_slice_projection(nodes,node_count,node_index,source,source_len) {
                 return self.reject_node(node);
             }
+            if node.kind==AstKind::TypeRef && node.str_len>=13
+                && !self.check_heap_box_type(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
             if node.kind == AstKind::TypeRef && self.dynamic_slice_spelling(node,source,source_len) {
                 if !self.byte_view_type(nodes,node_count,node_index,source,source_len)
                     || (!self.byte_view_parameter(nodes,node_count,node_index)
@@ -5971,28 +5973,32 @@ impl Sema {
         return 0;
     }
 
-    // Moving the opaque handle to another binding or caller transfers the
-    // cleanup obligation. Only the consuming local box operations can leave
-    // the original binding responsible for a conditional scope-exit drop.
-    pub fn heap_box_is_local(self:&Self,nodes:*const AstNode,count:usize,binding:usize,
+    pub fn check_heap_box_type(self:&Self,nodes:*const AstNode,count:usize,index:usize,
         source:*const u8,length:usize)->bool {
-        let scope:usize=self.slice_enclosing_function(nodes,count,binding);
-        if scope==0 { return false; }
-        let owner:AstNode=unsafe{*(nodes+binding)};
-        let mut index:usize=binding+1;
-        while index<count {
-            let node:AstNode=unsafe{*(nodes+index)};
-            if node.kind==AstKind::FnDecl || node.kind==AstKind::TrapfnDecl { break; }
-            if node.kind==AstKind::ExprIdent && self.same_source_text(source,length,node,owner)
-                && self.find_visible_binding(nodes,count,index,source,length)==binding {
-                let operation:u32=self.heap_box_operation(nodes,count,node.parent,source,length);
-                if operation!=2 && operation!=3 { return false; }
-                let callee:usize=unsafe{(*(nodes+node.parent)).first_child};
-                if unsafe{(*(nodes+callee)).next_sibling}!=index { return false; }
+        let typ:AstNode=unsafe{*(nodes+index)};
+        let mut offset:usize=0;
+        while offset+13<=typ.str_len {
+            if self.source_slice_equals(source,length,typ.str_offset+offset,13,"NativeHeapBox",13) {
+                let mut before:u8=0;
+                let mut after:u8=0;
+                if offset!=0 { before=unsafe{*(source+typ.str_offset+offset-1)}; }
+                if offset+13<typ.str_len { after=unsafe{*(source+typ.str_offset+offset+13)}; }
+                if !self.heap_box_name_char(before) && !self.heap_box_name_char(after) {
+                    if offset!=0 || typ.str_len!=13 || typ.int_value!=1 || typ.parent==0 || typ.parent>=count {
+                        return false;
+                    }
+                    let parent:AstNode=unsafe{*(nodes+typ.parent)};
+                    return parent.kind==AstKind::FnDecl || parent.kind==AstKind::ParamDecl
+                        || (parent.kind==AstKind::LetStmt && parent.int_value==0);
+                }
             }
-            index=index+1;
+            offset=offset+1;
         }
         return true;
+    }
+
+    pub fn heap_box_name_char(self:&Self,c:u8)->bool {
+        return (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || c>=128;
     }
 
     pub fn heap_box_record(self:&Self,nodes:*const AstNode,count:usize,call:usize,

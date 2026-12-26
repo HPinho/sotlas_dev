@@ -211,8 +211,8 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] `native_heap_words_resize` consumes the pointer-backed owner and returns the replacement. Allocation failure returns the original owner, including its contents. Growing zero-initializes the new elements.
      - [x] `heap_pack` transfers a pointer-free `sole` record into an opaque `NativeHeapBox` and accepts a consuming cleanup function for allocation failure. The box can move through calls and returns in one native project. `heap_unpack` consumes the box, checks the project-local nominal type, restores the owner and releases the heap slot.
      - [x] A fresh pointer-free record with nested `sole` fields can be packed with a consuming method selector. Unpacking such a record requires a verified `using` cleanup. `heap_dispose` consumes an unopened box, validates its nominal type and runs nested destructors before freeing its slot. A `defer heap_dispose` takes ownership at registration and runs on both normal return and propagated error.
-     - [x] A locally packed box gets implicit scope-exit cleanup when its handle stays in that binding. Explicit unpacking or disposal clears the handle, so the implicit cleanup skips it. Normal exits and propagated errors run the same cleanup.
-     - [ ] Heap owners with arbitrary pointer-backed resources, implicit cleanup after transferring a box to another binding or function, and nominal identity across separately compiled objects.
+     - [x] A box keeps its original destructor through owning bindings, calls and returns within one native project. The live owner drops the payload and releases the slot at scope exit, including propagated errors and loop exits. Moves, explicit unpacking and disposal leave the previous descriptor empty. A temporary created while evaluating call arguments is cleaned up if a later argument propagates an error before the call starts.
+     - [ ] Heap owners with arbitrary pointer-backed resources, box storage in enclosing aggregates, and nominal identity across separately compiled objects.
 
 ### Remaining priorities
 

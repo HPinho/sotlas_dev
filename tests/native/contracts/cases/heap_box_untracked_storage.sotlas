@@ -1,0 +1,6 @@
+module heap_box_untracked_storage;
+import sotlas::runtime::owned_heap::*;
+
+struct Holder { pub box:sole NativeHeapBox; }
+
+pub fn main_entry()->u32 { return 0; }

@@ -1,0 +1,15 @@
+module heap_box_call_reuse;
+import sotlas::runtime::owned_heap::*;
+
+struct Item { pub value:u32; }
+fn close(item:sole Item)->void {}
+fn consume(owner:sole NativeHeapBox)->void {}
+
+pub fn main_entry()->u32 {
+    let item:sole Item=Item{value:1};
+    let original:sole NativeHeapBox=heap_pack(item,close);
+    let moved:sole NativeHeapBox=original;
+    consume(moved);
+    consume(moved);
+    return 0;
+}

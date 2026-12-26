@@ -469,6 +469,9 @@ pass heap_owner_resize cases/heap_owner_resize.sotlas
 pass heap_box_records cases/heap_box_records.sotlas
 pass heap_box_nested_cleanup cases/heap_box_nested_cleanup.sotlas
 pass heap_box_implicit_cleanup cases/heap_box_implicit_cleanup.sotlas
+pass heap_box_transfer_cleanup cases/heap_box_transfer_cleanup.sotlas
+reject heap_box_call_reuse cases/heap_box_call_reuse.sotlas
+reject heap_box_untracked_storage cases/heap_box_untracked_storage.sotlas
 reject heap_box_deferred_reuse cases/heap_box_deferred_reuse.sotlas
 pass foreign_pointer_ranges cases/foreign_pointer_ranges.sotlas
 trap heap_box_wrong_record cases/heap_box_wrong_record.sotlas
