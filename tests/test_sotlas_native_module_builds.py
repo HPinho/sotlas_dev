@@ -100,6 +100,82 @@ class NativeModuleBuildTests(unittest.TestCase):
         self.assertIn(b':2:', result.stderr)
         self.assertEqual(self.output('pe').read_bytes(), b'previous image')
 
+    def test_separate_modules_transfer_and_drop_pointer_backed_boxes(self):
+        runtime = (Path(__file__).resolve().parents[1] / "runtime/native/owned_heap.sotlas")
+        provider = self.directory / "box provider.sotlas"
+        provider.write_text(runtime.read_text(encoding="utf-8") + '''
+@box_abi pub fn make_box()->sole NativeHeapBox {
+    let words:sole NativeHeapWords=native_heap_words_open(4);
+    native_heap_words_write(words,3,42);
+    let packed:sole NativeHeapBox=heap_pack(words,native_heap_words_close);
+    return packed;
+}
+@box_abi pub fn read_box(box:sole NativeHeapBox)->u32 {
+    using native_heap_words_close let words:sole NativeHeapWords=heap_unpack(box);
+    match native_heap_words_read(words,3) {
+        NativeHeapWordRead::Value(x) => { return x as u32; },
+        NativeHeapWordRead::Invalid => { return 1; },
+    }
+}
+struct Batch { pub first:sole NativeHeapWords; pub second:sole NativeHeapWords; }
+@box_abi pub fn make_batch()->sole NativeHeapBox {
+    let first:sole NativeHeapWords=native_heap_words_open(128);
+    let second:sole NativeHeapWords=native_heap_words_open(128);
+    let packed:sole NativeHeapBox=heap_pack(Batch{first:first,second:second},close);
+    return packed;
+}
+''', encoding="utf-8")
+        header = 'struct NativeHeapBox { address:usize; cleanup:usize; }\n'
+        relay = self.source("box relay", header + '''
+@box_abi pub fn relay_box(box:sole NativeHeapBox)->sole NativeHeapBox {
+    let moved:sole NativeHeapBox=box;
+    return moved;
+}
+@box_abi pub fn consume_box(box:sole NativeHeapBox)->void {}
+''')
+        app = self.source("box app", header + '''
+@box_abi fn make_box()->sole NativeHeapBox;
+@box_abi fn make_batch()->sole NativeHeapBox;
+@box_abi fn read_box(box:sole NativeHeapBox)->u32;
+@box_abi fn relay_box(box:sole NativeHeapBox)->sole NativeHeapBox;
+@box_abi fn consume_box(box:sole NativeHeapBox)->void;
+pub fn main_entry()->u32 {
+    let mut i:u32=0;
+    while i<96 {
+        let words:sole NativeHeapBox=make_box();
+        let roundtrip:sole NativeHeapBox=relay_box(words);
+        if read_box(roundtrip)!=42 { return 1; }
+        let nested:sole NativeHeapBox=make_batch();
+        consume_box(nested);
+        let local:sole NativeHeapBox=relay_box(make_batch());
+        i=i+1;
+    }
+    return 42;
+}
+''')
+        modules = self.manifest("owned box modules", [provider, relay, app])
+        for target in ("elf", "pe", "macho"):
+            with self.subTest(target=target):
+                self.build(target, modules)
+                self.verify(target)
+        previous_image = self.output("elf").read_bytes()
+        relay_source = relay.read_text(encoding="utf-8")
+        relay.write_text(relay_source.replace("@box_abi pub fn relay_box", "pub fn relay_box"), encoding="utf-8")
+        self.build("elf", modules, expected=9)
+        self.assertEqual(self.output("elf").read_bytes(), previous_image)
+
+    def test_box_abi_rejects_incompatible_ownership_or_descriptor(self):
+        malformed = self.source("box wrong layout", '''
+struct NativeHeapBox { address:usize; }
+@box_abi pub fn consume_box(box:sole NativeHeapBox)->void {}
+''')
+        self.build("elf", self.manifest("box wrong layout", [malformed]), expected=6)
+        borrowed = self.source("box borrowed abi", '''
+struct NativeHeapBox { address:usize; cleanup:usize; }
+@box_abi pub fn consume_box(box:direct NativeHeapBox)->void {}
+''')
+        self.build("elf", self.manifest("box borrowed abi", [borrowed]), expected=6)
+
     def test_separate_modules_return_a_pair_of_exclusive_slices(self):
         layout = 'struct Pair { pub head:&mut [u32]; pub tail:&mut [u32]; pub tag:u32; }'
         provider = self.source('aggregate slice provider', layout

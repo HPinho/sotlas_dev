@@ -12,12 +12,16 @@ pub const TARGET_BLOCK_NONE: u32 = 0;
 pub const TARGET_FLAG_SEMANTIC_ONLY: u32 = 1;
 pub const TARGET_FLAG_SYSTEM: u32 = 2;
 pub const TARGET_FUNCTION_EXTERNAL: u32 = 4;
+pub const TARGET_FUNCTION_BOX_GLUE:u32=8;
+pub const TARGET_FUNCTION_BOX_ABI:u32=16;
 // SV8.48b: optional typed call capabilities carried in the existing IR
 // instruction header. The call's immediate_bits packs two bits per argument:
 // 0=plain, 1=sole/exclusive transfer, 2=whisper, 3=direct borrow.
 // Legacy manually constructed IR calls with flags=0 and immediate_bits=0
 // remain valid; machine emitters ignore this semantic-only metadata.
 pub const TARGET_CALL_CAPABILITIES_TYPED: u32 = 16;
+pub const TARGET_CALL_BOX_ADDRESS:u32=32;
+pub const TARGET_CALL_BOX_DROP:u32=64;
 // Value metadata keeps domain identity independently of machine storage type.
 // 0=plain, 1=exclusive, 2=shared, 3=island, 4=whisper, 5=region,
 // 6=direct, 7=device, 8=external. These bits do not change the record ABI.
@@ -585,7 +589,8 @@ pub fn target_atomic_update(opcode: TargetOpcode) -> bool {
 }
 
 pub fn target_function_flags_valid(flags: u32) -> bool {
-    return (flags & ~(TARGET_FLAG_SYSTEM | TARGET_FUNCTION_EXTERNAL)) == 0;
+    if (flags&TARGET_FUNCTION_BOX_GLUE)!=0 { return flags==TARGET_FUNCTION_BOX_GLUE; }
+    return (flags & ~(TARGET_FLAG_SYSTEM | TARGET_FUNCTION_EXTERNAL | TARGET_FUNCTION_BOX_ABI)) == 0;
 }
 
 pub fn target_value_flags_valid(flags: u32) -> bool {
@@ -595,6 +600,11 @@ pub fn target_value_flags_valid(flags: u32) -> bool {
 
 pub fn target_instruction_metadata_valid(instruction: TargetInstruction) -> bool {
     if !target_opcode_is_valid(instruction.opcode) { return false; }
+    if instruction.opcode==TargetOpcode::Call && (instruction.flags==TARGET_CALL_BOX_ADDRESS || instruction.flags==TARGET_CALL_BOX_DROP) {
+        if instruction.immediate_bits!=0 || instruction.phi_input_count!=0 || instruction.target_count!=0 { return false; }
+        if instruction.flags==TARGET_CALL_BOX_ADDRESS { return instruction.symbol.length!=0; }
+        return instruction.symbol.offset==0 && instruction.symbol.length==0;
+    }
     if instruction.opcode == TargetOpcode::PointerCast {
         return instruction.flags == 0 && instruction.immediate_bits == 0
             && instruction.symbol.offset == 0 && instruction.symbol.length == 0
@@ -737,7 +747,7 @@ pub fn target_module_validate_cfg(
         let function: TargetFunction = unsafe { *(functions + function_index) };
         if !target_function_flags_valid(function.flags) { return false; }
         if (function.flags & TARGET_FUNCTION_EXTERNAL) != 0 {
-            if function.flags != TARGET_FUNCTION_EXTERNAL
+            if (function.flags & ~TARGET_FUNCTION_BOX_ABI) != TARGET_FUNCTION_EXTERNAL
                 || function.block_count != 0
                 || !target_type_is_return(function.return_type)
                 || function.name.length == 0
@@ -1291,6 +1301,16 @@ pub fn target_module_validate_cfg(
                     ) {
                         return false;
                     }
+                } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_ADDRESS {
+                    if instruction.type_tag!=TargetTypeTag::Pointer || instruction.result_value==0
+                        || instruction.operand_count!=0 { return false; }
+                } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_DROP {
+                    if instruction.type_tag!=TargetTypeTag::Void || instruction.result_value!=0
+                        || instruction.operand_count!=2 { return false; }
+                    let callback:TargetOperand=unsafe{*(operands+instruction.first_operand)};
+                    let payload:TargetOperand=unsafe{*(operands+instruction.first_operand+1)};
+                    if !target_value_matches(values,target_section.value_count,callback.value_id,TargetTypeTag::Pointer)
+                        || !target_value_matches(values,target_section.value_count,payload.value_id,TargetTypeTag::Pointer) { return false; }
                 } else if instruction.opcode == TargetOpcode::Call {
                     // New Sotlas AST lowering writes a typed capability profile;
                     // older hand-authored IR may omit it (both fields zero).
@@ -1593,7 +1613,8 @@ pub fn target_module_validate_calls(
                 let instruction: TargetInstruction = unsafe {
                     *(instructions + block.first_instruction + instruction_offset)
                 };
-                if instruction.opcode == TargetOpcode::Call {
+                if instruction.opcode == TargetOpcode::Call && instruction.flags!=TARGET_CALL_BOX_ADDRESS
+                    && instruction.flags!=TARGET_CALL_BOX_DROP {
                     if instruction.symbol.length == 0 || instruction.symbol.offset > source_len
                         || instruction.symbol.length > source_len - instruction.symbol.offset {
                         return false;
@@ -1648,10 +1669,20 @@ pub fn target_module_validate_calls(
                             let actual_role: u64 = (instruction.immediate_bits >>
                                 ((argument_index as u64) * 2)) & 3;
                             if (callee.flags & TARGET_FUNCTION_EXTERNAL) != 0 {
-                                // Imported declarations expose no owned
-                                // parameter SSA domain; no non-plain
-                                // capability is certified across FFI.
-                                if actual_role != 0 { return false; }
+                                // A typed native object boundary carries the
+                                // owning slots in the link name. Foreign
+                                // declarations still accept only plain slots.
+                                let mut expected_role:u64=0;
+                                if (callee.flags&TARGET_FUNCTION_BOX_ABI)!=0 {
+                                    let cursor:usize=18+(argument_index as usize)*2;
+                                    if cursor+2>=callee.name.length { return false; }
+                                    let kind:*const u8=unsafe{source+callee.name.offset+cursor};
+                                    if unsafe{*kind}==48 && unsafe{*(kind+1)}==100 && unsafe{*(kind+2)}!=95 {
+                                        if parameter.type_tag!=TargetTypeTag::Pointer { return false; }
+                                        expected_role=1;
+                                    }
+                                }
+                                if actual_role!=expected_role { return false; }
                             } else {
                                 if parameter.value_id == TARGET_VALUE_NONE
                                     || parameter.value_id > target_section.value_count {

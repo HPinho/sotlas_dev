@@ -1,0 +1,10 @@
+module heap_box_words_wrong_cleanup;
+import sotlas::runtime::owned_heap::*;
+
+fn forget(owner:sole NativeHeapWords)->void {}
+
+pub fn main_entry()->u32 {
+    let owner:sole NativeHeapWords=native_heap_words_open(1);
+    let box:sole NativeHeapBox=heap_pack(owner,forget);
+    return 0;
+}

@@ -1,0 +1,12 @@
+module heap_box_unowned_pointer;
+import sotlas::runtime::owned_heap::*;
+
+struct Borrowed { pub address:*const u64; }
+fn close(value:sole Borrowed)->void {}
+
+pub fn main_entry()->u32 {
+    let value:u64=42;
+    let borrowed:sole Borrowed=Borrowed{address:unsafe{&value as *const u64}};
+    let box:sole NativeHeapBox=heap_pack(borrowed,close);
+    return 0;
+}

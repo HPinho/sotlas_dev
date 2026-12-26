@@ -2242,6 +2242,10 @@ pub fn emit_elf64_module_object(
     let mut strings_size: usize = 1;
     let mut max_phi: u32 = 0;
     let mut platform_flags: u32 = 0;
+    let mut exported_functions:u32=ir.function_count;
+    if (unsafe{(*(functions+ir.function_count-1)).flags}&TARGET_FUNCTION_BOX_GLUE)!=0 {
+        exported_functions=exported_functions-1;
+    }
     let mut function_index: u32 = 0;
     while function_index < ir.function_count {
         let function: TargetFunction = unsafe { *(functions + function_index) };
@@ -2292,7 +2296,8 @@ pub fn emit_elf64_module_object(
             external_count = external_count + 1;
         } else {
             if function.block_count > 2048 { return false; }
-            defined_count = defined_count + 1;
+            if (function.flags&TARGET_FUNCTION_BOX_GLUE)!=0 && function_index!=exported_functions { return false; }
+            if function_index<exported_functions { defined_count=defined_count+1; }
             let mut block_offset: u32 = 0;
             while block_offset < function.block_count {
                 let block: TargetBlock = unsafe { *(blocks + function.first_block + block_offset) };
@@ -2305,14 +2310,14 @@ pub fn emit_elf64_module_object(
                 block_offset = block_offset + 1;
             }
         }
-        strings_size = strings_size + function.name.length + 1;
+        if function_index<exported_functions { strings_size=strings_size+function.name.length+1; }
         function_index = function_index + 1;
     }
     if defined_count == 0 { return false; }
     let mut next_defined: u32 = 1;
     let mut next_external: u32 = defined_count + 1;
     function_index = 0;
-    while function_index < ir.function_count {
+    while function_index < exported_functions {
         if (unsafe { (*(functions + function_index)).flags } & TARGET_FUNCTION_EXTERNAL) != 0 {
             symbol_of_function[function_index as usize] = next_external;
             next_external = next_external + 1;
@@ -3290,6 +3295,25 @@ pub fn emit_elf64_module_object(
                     }
                     if !append_object_slot_store64(output, capacity, &mut code, instruction.result_value - slot_base) { return false; }
                     }
+                } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_ADDRESS {
+                    let callback:u32=object_find_function(source,source_len,functions,ir.function_count,instruction.symbol);
+                    if callback>=ir.function_count || call_patch_count>=16384 { return false; }
+                    let glue:TargetFunction=unsafe{*(functions+callback)};
+                    if glue.flags!=TARGET_FUNCTION_BOX_GLUE || glue.return_type!=TargetTypeTag::Void
+                        || glue.parameter_count!=1 || unsafe{(*(parameters+glue.first_parameter)).type_tag}!=TargetTypeTag::Pointer
+                        || !append_object_triple(output,capacity,&mut code,72,141,5) { return false; }
+                    unsafe { g_object_call_offsets[call_patch_count as usize]=code;g_object_call_functions[call_patch_count as usize]=callback; }
+                    call_patch_count=call_patch_count+1;
+                    if !append_object_u32(output,capacity,&mut code,0)
+                        || !append_object_slot_store64(output,capacity,&mut code,instruction.result_value-slot_base) { return false; }
+                } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_DROP {
+                    let callback:TargetOperand=unsafe{*(operands+instruction.first_operand)};
+                    let payload:TargetOperand=unsafe{*(operands+instruction.first_operand+1)};
+                    if !append_object_slot_load_rax64(output,capacity,&mut code,payload.value_id-slot_base)
+                        || !append_object_rax_to_argument(output,capacity,&mut code,0)
+                        || !append_object_slot_load_rax64(output,capacity,&mut code,callback.value_id-slot_base)
+                        || !append_object_byte(output,capacity,&mut code,255)
+                        || !append_object_byte(output,capacity,&mut code,208) { return false; }
                 } else if instruction.opcode == TargetOpcode::Call {
                     let callee_index: u32 = object_find_function(
                         source, source_len, functions, ir.function_count, instruction.symbol
@@ -3581,7 +3605,7 @@ pub fn emit_elf64_module_object(
         let shstrtab_size: usize = 80;
         let note_offset: usize = align_to(shstrtab_offset + shstrtab_size, 4);
         let legacy_note_size: usize = 20 + defined_count as usize * 4;
-        let note_size: usize = legacy_note_size + 28 + ir.function_count as usize * 108;
+        let note_size: usize = legacy_note_size + 28 + exported_functions as usize * 108;
         let section_header_offset: usize = align_to(note_offset + note_size, 8);
         let file_size: usize = section_header_offset + 10 * 64;
         if file_size > capacity { return false; }
@@ -3638,7 +3662,7 @@ pub fn emit_elf64_module_object(
 
         let mut string_cursor: usize = 1;
         function_index = 0;
-        while function_index < ir.function_count {
+        while function_index < exported_functions {
             let function: TargetFunction = unsafe { *(functions + function_index) };
             let symbol_index: u32 = symbol_of_function[function_index as usize];
             let external: bool = (function.flags & TARGET_FUNCTION_EXTERNAL) != 0;
@@ -3760,7 +3784,7 @@ pub fn emit_elf64_module_object(
             relocation_index = relocation_index + 1;
         }
         if !elf_emit_integer_abi_note(output,capacity,note_offset+legacy_note_size,
-            functions,ir.function_count,parameters,
+            functions,exported_functions,parameters,
             unsafe{symbol_of_function as *const u32},defined_count,data_sym_total as u32) {
             return false;
         }
@@ -3778,7 +3802,7 @@ pub fn emit_elf64_module_object(
     let shstrtab_size: usize = 61;
     let note_offset: usize = align_to(shstrtab_offset + shstrtab_size, 4);
     let legacy_note_size: usize = 20 + defined_count as usize * 4;
-    let note_size: usize = legacy_note_size + 28 + ir.function_count as usize * 108;
+    let note_size: usize = legacy_note_size + 28 + exported_functions as usize * 108;
     let section_header_offset: usize = align_to(note_offset + note_size, 8);
     let file_size: usize = section_header_offset + 7 * 64;
     if file_size > capacity { return false; }
@@ -3827,7 +3851,7 @@ pub fn emit_elf64_module_object(
     }
     let mut string_cursor: usize = 1;
     function_index = 0;
-    while function_index < ir.function_count {
+    while function_index < exported_functions {
         let function: TargetFunction = unsafe { *(functions + function_index) };
         let symbol_index: u32 = symbol_of_function[function_index as usize];
         let symbol_offset: usize = symtab_offset + symbol_index as usize * 24;
@@ -3890,7 +3914,7 @@ pub fn emit_elf64_module_object(
         relocation_index = relocation_index + 1;
     }
     if !elf_emit_integer_abi_note(output,capacity,note_offset+legacy_note_size,
-        functions,ir.function_count,parameters,
+        functions,exported_functions,parameters,
         unsafe{symbol_of_function as *const u32},defined_count,0) { return false; }
     unsafe { *output_length = file_size; }
     return true;
@@ -7521,6 +7545,7 @@ fn elf_slice_abi_machine_type(code:u32)->u32 {
     if code==10 { return TargetTypeTag::I64 as u32; }
     if code==11 { return TargetTypeTag::Bool as u32; }
     if code==12 { return TargetTypeTag::Void as u32; }
+    if code==13 { return TargetTypeTag::Pointer as u32; }
     if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 || code==161 || code==162 || code==163 { return TargetTypeTag::Pointer as u32; }
     return 0;
 }
@@ -7533,6 +7558,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
     let mut cursor:usize=name+18;
     let mut index:u32=0;
     let mut view_count:u32=0;
+    let mut box_count:u32=0;
     let mut mutable_count:u32=0;
     let mut mutable_slots:[usize;24]=0;
     let mut mutable_lengths:[usize;24]=0;
@@ -7543,7 +7569,10 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         let code:u32=high*16+low;
         let typ:u32=elf_slice_abi_machine_type(code);
         if typ==0 { return false; }
-        let slice:bool=typ==TargetTypeTag::Pointer as u32;
+        let box_owner:bool=code==13;
+        let slice:bool=typ==TargetTypeTag::Pointer as u32 && !box_owner;
+        if box_owner { box_count=box_count+1; }
+        if box_count!=0 && (slice || view_count!=0) { return false; }
         let mutable:bool=(code>=65 && code<=76) || code==129;
         let slot:usize=cursor;
         cursor+=2;
@@ -7558,7 +7587,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         if cursor>=length { return false; }
         if unsafe{*(object+cursor)}==95 {
             if length-cursor<2 || unsafe{*(object+cursor+1)}==0 { return false; }
-            if slice {
+            if slice || box_owner {
                 if carrier && ((code==161 && mutable_count!=0)
                     || (code==162 && (mutable_count==0 || mutable_count!=view_count))
                     || (code==163 && mutable_count==0)) { return false; }
@@ -7579,7 +7608,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
                 return index<count && index+1==count && result==TargetTypeTag::Void as u32
                     && get_u32(object,length,at+12+(index as usize)*4)==TargetTypeTag::Pointer as u32;
             }
-            return view_count!=0 && index==count && typ==result;
+            return (view_count!=0 || box_count!=0) && index==count && typ==result;
         }
         if carrier || index>=count || typ==TargetTypeTag::Void as u32
             || get_u32(object,length,at+12+(index as usize)*4)!=typ { return false; }

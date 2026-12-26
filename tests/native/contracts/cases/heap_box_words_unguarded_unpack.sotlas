@@ -1,0 +1,9 @@
+module heap_box_words_unguarded_unpack;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let owner:sole NativeHeapWords=native_heap_words_open(1);
+    let box:sole NativeHeapBox=heap_pack(owner,native_heap_words_close);
+    let restored:sole NativeHeapWords=heap_unpack(box);
+    return 0;
+}

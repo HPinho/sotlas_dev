@@ -80,6 +80,7 @@ pub struct ScalarLowering {
     pub return_struct_id: u32;
     pub return_destination: u32;
     pub forwarded_return_call: usize;
+    pub box_drop_symbol: TargetSourceSlice;
     pub match_yield_storage: u32;
     pub match_yield_type: TargetTypeTag;
     pub match_yield_record: u32;
@@ -1202,6 +1203,7 @@ impl ScalarLowering {
             return_struct_id: 0,
             return_destination: 0,
             forwarded_return_call: 0,
+            box_drop_symbol: TargetSourceSlice::empty(),
             match_yield_storage: 0,
             match_yield_type: TargetTypeTag::Invalid,
             match_yield_record: 0,
@@ -3403,8 +3405,9 @@ impl ScalarLowering {
     }
 
     pub fn byte_view_symbol(mut self: &mut Self, name: TargetSourceSlice, function:usize) -> TargetSourceSlice {
-        if function!=0 && function<self.node_count && unsafe{(*(self.nodes+function)).int_value}==2 {
-            return self.slice_abi_symbol(name,function);
+        if function!=0 && function<self.node_count {
+            let version:i64=unsafe{(*(self.nodes+function)).int_value};
+            if version==2 || version==8 { return self.slice_abi_symbol(name,function); }
         }
         let prefix:*const u8="__sotlas_byte_view_";
         let start:usize=unsafe{g_extended_len};
@@ -3503,6 +3506,9 @@ impl ScalarLowering {
 
     pub fn slice_abi_slot(self:&Self,destination:*mut u8,cursor:usize,typ:usize)->usize {
         let sem:Sema=Sema::new();
+        if sem.box_abi_type(self.nodes,self.node_count,typ,self.source,self.source_len) {
+            return self.slice_abi_hex(destination,cursor,13,2);
+        }
         let mut code:u32=sem.slice_abi_type_code(self.nodes,self.node_count,typ,self.source,self.source_len);
         if code==0 { code=sem.slice_abi_carrier_code(self.nodes,self.node_count,typ,self.source,self.source_len); }
         if code==0 { return 0; }
@@ -5067,7 +5073,8 @@ impl ScalarLowering {
             let carrier_type:usize=slice_sema.slice_carrier_result(self.nodes,self.node_count,callee_decl,
                 self.source,self.source_len);
             let carrier_abi:bool=carrier_type!=0 && unsafe{(*(self.nodes+callee_decl)).int_value}==2;
-            if byte_view_call || slice_return || carrier_abi {
+            let box_abi:bool=callee_decl!=0 && unsafe{(*(self.nodes+callee_decl)).int_value}==8;
+            if byte_view_call || slice_return || carrier_abi || box_abi {
                 callee_symbol=self.byte_view_symbol(callee_symbol,callee_decl);
                 if callee_symbol.length==0 { return 0; }
             }
@@ -5085,7 +5092,7 @@ impl ScalarLowering {
                     if body_node.kind == AstKind::Block { has_body = true; }
                     body_scan = body_node.next_sibling;
                 }
-                if !has_body && !carrier_abi { return 0; }
+                if !has_body && !carrier_abi && !box_abi { return 0; }
                 if carrier_type!=0 { self.has_local_byte_views=true; }
                 if self.forwarded_return_call == expression_index {
                     aggregate_destination = self.return_destination;
@@ -5909,7 +5916,7 @@ impl ScalarLowering {
         let call_index: usize = self.instruction_count - 1;
         let mut call: TargetInstruction = unsafe { *(self.instructions + call_index) };
         call.symbol = symbol;
-        if byte_view_call {
+        if byte_view_call || (callee_decl!=0 && unsafe{(*(self.nodes+callee_decl)).int_value}==8) {
             call.symbol=self.byte_view_symbol(symbol,callee_decl);
             if call.symbol.length==0 { return false; }
         }
@@ -9900,7 +9907,10 @@ impl ScalarLowering {
             // the pack site and its destructor within this native project.
             let cleanup_key:u32=self.byte_view_count(call*65536+record as usize,call);
             value=self.allocate_struct(result_type,call);
+            let callback:u32=self.cfg_box_drop_address(call);
+            let callback_slot:u32=self.payload_address(value,8,call);
             if value==0 || payload==0 || !self.cfg_store(place,cleanup_key,TargetTypeTag::U64,call)
+                || !self.cfg_store(callback_slot,callback,TargetTypeTag::Pointer,call)
                 || !self.cfg_copy_fields(payload,input,record,0,0,call,0)
                 || !self.cfg_store(value,address,TargetTypeTag::U64,call) { return self.reject(call); }
         } else {
@@ -9945,6 +9955,12 @@ impl ScalarLowering {
         let good:u32=self.cfg_reserve_block();
         if address==0 || !self.query_branch(address,zero,87,present,failed,call) { return 0; }
         self.cfg_begin(present);
+        let owner_slot:u32=self.payload_address(input,8,call);
+        let owner:u32=self.cfg_payload_load(owner_slot,TargetTypeTag::Pointer,call);
+        let origin:u32=self.cfg_box_drop_address(call);
+        let same_object:u32=self.cfg_reserve_block();
+        if owner==0 || origin==0 || !self.query_branch(owner,origin,86,same_object,failed,call) { return 0; }
+        self.cfg_begin(same_object);
         let place:u32=self.append_value(TargetTypeTag::Pointer,0,0);
         let cast:u32=self.operand_count as u32;
         if place==0 || !self.append_operand(address)
@@ -10016,6 +10032,17 @@ impl ScalarLowering {
         return self.cfg_register_box_drop(node,address);
     }
 
+    pub fn cfg_box_drop_address(mut self:&mut Self,node:usize)->u32 {
+        let address:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        if self.box_drop_symbol.length==0 || address==0
+            || !self.append_instruction(TargetOpcode::Call,address,TargetTypeTag::Pointer,0,0,node) { return 0; }
+        unsafe {
+            (*(self.instructions+self.instruction_count-1)).symbol=self.box_drop_symbol;
+            (*(self.instructions+self.instruction_count-1)).flags=TARGET_CALL_BOX_ADDRESS;
+        }
+        return address;
+    }
+
     pub fn cfg_drop_heap_box(mut self:&mut Self,node:usize,input:u32)->bool {
         let address:u32=self.cfg_payload_load(input,TargetTypeTag::U64,node);
         let empty:u32=self.byte_view_count(0,node);
@@ -10027,6 +10054,55 @@ impl ScalarLowering {
         let cast:u32=self.operand_count as u32;
         if place==0 || !self.append_operand(address)
             || !self.append_instruction(TargetOpcode::PointerCast,place,TargetTypeTag::Pointer,cast,1,node) { return false; }
+        let callback_slot:u32=self.payload_address(input,8,node);
+        let callback:u32=self.cfg_payload_load(callback_slot,TargetTypeTag::Pointer,node);
+        if callback==0 || !self.cfg_store(input,empty,TargetTypeTag::U64,node) { return false; }
+        let first:u32=self.operand_count as u32;
+        if !self.append_operand(callback) || !self.append_operand(place)
+            || !self.append_instruction(TargetOpcode::Call,0,TargetTypeTag::Void,first,2,node) { return false; }
+        unsafe{(*(self.instructions+self.instruction_count-1)).flags=TARGET_CALL_BOX_DROP;}
+        if !self.cfg_jump(done,node) { return false; }
+        self.cfg_begin(done);
+        return true;
+    }
+
+    pub fn prepare_box_drop(mut self:&mut Self)->bool {
+        let sem:Sema=Sema::new();
+        let mut call:usize=1;
+        while call<self.node_count {
+            if sem.heap_box_operation(self.nodes,self.node_count,call,self.source,self.source_len)==1 {
+                let name:*const u8="__sotlas_box_drop_";
+                let start:usize=unsafe{g_extended_len};
+                if start>TARGET_EXTENDED_SOURCE_CAPACITY || 18>TARGET_EXTENDED_SOURCE_CAPACITY-start { return false; }
+                let dest:*mut u8=unsafe{(self.source as *mut u8)+start};
+                let mut index:usize=0;
+                while index<18 { unsafe{*(dest+index)=*(name+index);} index=index+1; }
+                self.box_drop_symbol=TargetSourceSlice{offset:start,length:18};
+                unsafe{g_extended_len=start+18;}
+                return true;
+            }
+            call=call+1;
+        }
+        return true;
+    }
+
+    pub fn lower_box_drop(mut self:&mut Self,node:usize)->bool {
+        if self.box_drop_symbol.length==0 { return true; }
+        if self.function_count>=self.function_capacity || self.parameter_count>=self.parameter_capacity { return false; }
+        let first_block:usize=self.block_count;
+        let first_parameter:usize=self.parameter_count;
+        self.defer_count=0;
+        self.local_count=0;
+        self.structured_cfg=true;
+        let place:u32=self.append_value(TargetTypeTag::Pointer,0,0);
+        if place==0 { return false; }
+        unsafe{*(self.parameters+self.parameter_count)=TargetParameter{
+            value_id:place,type_tag:TargetTypeTag::Pointer,name:TargetSourceSlice::empty()};}
+        self.parameter_count=self.parameter_count+1;
+        let entry:u32=self.cfg_reserve_block();
+        let done:u32=self.cfg_reserve_block();
+        if entry==0 || done==0 { return false; }
+        self.cfg_begin(entry);
         let key:u32=self.cfg_payload_load(place,TargetTypeTag::U64,node);
         let payload:u32=self.payload_address(place,8,node);
         if key==0 || payload==0 { return false; }
@@ -10048,8 +10124,7 @@ impl ScalarLowering {
                 let selector:usize=unsafe{(*(self.nodes+operand)).next_sibling};
                 let nested:bool=sem.owned_cleanup_leaf(self.nodes,self.node_count,nominal,self.source,self.source_len,0)!=0;
                 let release:usize=self.heap_drop_runtime_function("native_owned_record_release",27);
-                if !self.cfg_store(input,empty,TargetTypeTag::U64,node)
-                    || !self.cfg_destroy_box_value(payload,record,nested,selector,call)
+                if !self.cfg_destroy_box_value(payload,record,nested,selector,call)
                     || !self.cfg_heap_drop_call(release,0,TargetTypeTag::Void,place,0,0,node)
                     || !self.cfg_jump(done,node) { return false; }
                 self.cfg_begin(next);
@@ -10058,6 +10133,12 @@ impl ScalarLowering {
         }
         if !self.cfg_match_trap(node) { return false; }
         self.cfg_begin(done);
+        if !self.append_instruction(TargetOpcode::Return,0,TargetTypeTag::Void,0,0,node) || !self.cfg_finish() { return false; }
+        unsafe{*(self.functions+self.function_count)=TargetFunction{
+            name:self.box_drop_symbol,return_type:TargetTypeTag::Void,first_parameter:first_parameter as u32,
+            parameter_count:1,first_block:first_block as u32,block_count:(self.block_count-first_block) as u32,flags:TARGET_FUNCTION_BOX_GLUE};}
+        self.function_count=self.function_count+1;
+        self.structured_cfg=false;
         return true;
     }
 
@@ -11963,7 +12044,10 @@ impl ScalarLowering {
             fn_name.offset,19,"__sotlas_byte_view_",19) { return self.reject(function_index); }
         if fn_name.length>=16 && name_check.source_slice_equals(self.source,unsafe{g_extended_len},
             fn_name.offset,16,"__sotlas_slice_v",16) { return self.reject(function_index); }
+        if fn_name.length>=18 && name_check.source_slice_equals(self.source,unsafe{g_extended_len},
+            fn_name.offset,18,"__sotlas_box_drop_",18) { return self.reject(function_index); }
         let slice_abi:bool=function_node.int_value==2;
+        let box_abi:bool=function_node.int_value==8;
         let mut function_is_external: bool = true;
         let mut signature_scan: usize = function_node.first_child;
         while signature_scan != 0 && signature_scan < self.node_count {
@@ -12020,7 +12104,11 @@ impl ScalarLowering {
                 if function_is_external && (target_type_is_float(type_tag)
                     || self.array_subject_record(type_index) != 0
                     || self.find_struct(parameter_type_node.str_offset,
-                        parameter_type_node.str_len) != 0) { return self.reject(child_index); }
+                        parameter_type_node.str_len) != 0)
+                    && !(box_abi && parameter_type_node.int_value==1 && name_check.source_slice_equals(self.source,
+                        self.source_len,parameter_type_node.str_offset,parameter_type_node.str_len,"NativeHeapBox",13)) {
+                    return self.reject(child_index);
+                }
                 if type_tag == TargetTypeTag::Invalid || child.str_len == 0
                     || (child.int_value != 0 && child.int_value != 1) {
                     return self.reject(child_index);
@@ -12122,7 +12210,7 @@ impl ScalarLowering {
             function_index,self.source,self.source_len);
         let carrier_abi:bool=slice_abi && carrier_type!=0;
         if self.return_struct_id != 0 || slice_return {
-            if (function_is_external && (!slice_abi || (self.return_struct_id!=0 && !carrier_abi)))
+            if (function_is_external && !box_abi && (!slice_abi || (self.return_struct_id!=0 && !carrier_abi)))
                 || self.parameter_count >= self.parameter_capacity
                 || self.parameter_count - first_parameter >= 24 { return self.reject(function_index); }
             if !function_is_external {
@@ -12141,12 +12229,14 @@ impl ScalarLowering {
         }
         let function_param_count: usize = self.parameter_count - first_parameter;
         let mut backend_name:TargetSourceSlice=fn_name;
-        if self.has_byte_views || slice_return || carrier_abi {
+        if self.has_byte_views || slice_return || carrier_abi || box_abi {
             backend_name=self.byte_view_symbol(fn_name,function_index);
             if backend_name.length==0 { return self.reject(function_index); }
         }
         if function_is_external {
             if body_index != 0 { return self.reject(function_index); }
+            let mut flags:u32=TARGET_FUNCTION_EXTERNAL;
+            if box_abi { flags=flags|TARGET_FUNCTION_BOX_ABI; }
             let external_function: TargetFunction = TargetFunction {
                 name: backend_name,
                 return_type: return_type,
@@ -12154,7 +12244,7 @@ impl ScalarLowering {
                 parameter_count: function_param_count as u32,
                 first_block: self.block_count as u32,
                 block_count: 0,
-                flags: TARGET_FUNCTION_EXTERNAL
+                flags: flags
             };
             unsafe { *(self.functions + self.function_count) = external_function; }
             self.function_count = self.function_count + 1;
@@ -12965,6 +13055,7 @@ pub fn lower_scalar_module(
     }
 
     unsafe { g_extended_len = lowering.source_len; }
+    if !lowering.prepare_box_drop() { return lowering.reject(module_index); }
     let mut function_index: usize = module_node.first_child;
     while function_index != 0 {
         if function_index >= lowering.node_count {
@@ -13018,6 +13109,7 @@ pub fn lower_scalar_module(
         function_index = function_node.next_sibling;
     }
 
+    if !lowering.lower_box_drop(module_index) { return lowering.reject(module_index); }
     if lowering.function_count == 0 {
         return lowering.reject(module_index);
     }

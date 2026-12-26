@@ -305,7 +305,7 @@ impl Sema {
     pub fn check_sole_access(mut self: &mut Self, is_moved: bool) -> bool {
         if is_moved {
             self.error_count = self.error_count + 1;
-            return false; // Valor jÃ¡ transferido via handover
+            return false; // Valor jÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ transferido via handover
         }
         return true;
     }
@@ -648,7 +648,7 @@ impl Sema {
                         child = node.next_sibling;
                     }
                     if body == 0 {
-                        if function.int_value!=2 { return self.reject_node(function); }
+                        if function.int_value!=2 && function.int_value!=8 { return self.reject_node(function); }
                     } else if analysis.sequence(unsafe { (*(nodes + body)).first_child }, 0) == 0 {
                         self.ownership_error_reason = analysis.error_reason;
                         if analysis.error_node == 0 || analysis.error_node >= node_count { return self.reject_node(function); }
@@ -913,6 +913,8 @@ impl Sema {
                 && !self.resource_slice_projection(nodes,node_count,node_index,source,source_len) {
                 return self.reject_node(node);
             }
+            if node.kind==AstKind::FnDecl && node.int_value==8
+                && !self.check_box_abi_signature(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
             if node.kind==AstKind::TypeRef && node.str_len>=13
                 && !self.check_heap_box_type(nodes,node_count,node_index,source,source_len) { return self.reject_node(node); }
             if node.kind == AstKind::TypeRef && self.dynamic_slice_spelling(node,source,source_len) {
@@ -1007,7 +1009,8 @@ impl Sema {
             if node.kind == AstKind::TryExpr
                 && !self.check_native_try(nodes,node_count,node_index,source,source_len) { return false; }
             if node.kind == AstKind::ExprFieldAccess && node.first_child != 0 && node.first_child < node_count {
-                if self.source_slice_equals(source,source_len,node.str_offset,node.str_len,"address",7) {
+                if self.source_slice_equals(source,source_len,node.str_offset,node.str_len,"address",7)
+                    || self.source_slice_equals(source,source_len,node.str_offset,node.str_len,"cleanup",7) {
                     let record:usize=self.find_struct_for_receiver(nodes,node_count,node.first_child,source,source_len);
                     if record!=0 && record<node_count {
                         let declared:AstNode=unsafe{*(nodes+record)};
@@ -2116,6 +2119,43 @@ impl Sema {
 
     // Link tags are collision-free. Each source-level type is encoded in a
     // fixed-width slot, including element type and permission for slices.
+    pub fn box_abi_type(self:&Self,nodes:*const AstNode,count:usize,typ:usize,
+        source:*const u8,length:usize)->bool {
+        if typ==0 || typ>=count { return false; }
+        let node:AstNode=unsafe{*(nodes+typ)};
+        return node.kind==AstKind::TypeRef && node.int_value==1
+            && self.source_slice_equals(source,length,node.str_offset,node.str_len,"NativeHeapBox",13);
+    }
+
+    pub fn check_box_abi_signature(self:&Self,nodes:*const AstNode,count:usize,function:usize,
+        source:*const u8,length:usize)->bool {
+        let declaration:AstNode=unsafe{*(nodes+function)};
+        if declaration.parent==0 || declaration.parent>=count || unsafe{(*(nodes+declaration.parent)).kind}!=AstKind::Module
+            || self.source_slice_equals(source,length,declaration.str_offset,declaration.str_len,"main_entry",10) { return false; }
+        let mut child:usize=declaration.first_child;
+        let mut slots:usize=0;
+        let mut has_box:bool=false;
+        while child!=0 && child<count {
+            let node:AstNode=unsafe{*(nodes+child)};
+            let mut typ:usize=0;
+            if node.kind==AstKind::ParamDecl { typ=node.first_child;slots=slots+1; }
+            if node.kind==AstKind::TypeRef { typ=child; }
+            if typ!=0 {
+                if self.box_abi_type(nodes,count,typ,source,length) {
+                    let record:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+                    if !self.heap_box_layout(nodes,count,record,source,length) { return false; }
+                    has_box=true;
+                    if node.kind==AstKind::TypeRef { slots=slots+1; }
+                } else {
+                    let code:u32=self.slice_abi_type_code(nodes,count,typ,source,length);
+                    if code==0 || code>=32 || (code==12 && node.kind==AstKind::ParamDecl) { return false; }
+                }
+            }
+            child=node.next_sibling;
+        }
+        return child==0 && has_box && slots<=24;
+    }
+
     pub fn slice_abi_type_code(self:&Self,nodes:*const AstNode,count:usize,typ:usize,
         source:*const u8,length:usize)->u32 {
         if typ==0 { return 12; }
@@ -6001,6 +6041,73 @@ impl Sema {
         return (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || c>=128;
     }
 
+    pub fn heap_box_layout(self:&Self,nodes:*const AstNode,count:usize,box_decl:usize,
+        source:*const u8,length:usize)->bool {
+        if box_decl==0 || box_decl>=count || unsafe{(*(nodes+box_decl)).int_value}!=0 { return false; }
+        let box_field:usize=unsafe{(*(nodes+box_decl)).first_child};
+        if box_field==0 || box_field>=count { return false; }
+        let address:AstNode=unsafe{*(nodes+box_field)};
+        if address.kind!=AstKind::FieldDecl || address.next_sibling==0 || address.next_sibling>=count || address.first_child==0 || address.first_child>=count
+            || !self.source_slice_equals(source,length,address.str_offset,address.str_len,"address",7) { return false; }
+        let word:AstNode=unsafe{*(nodes+address.first_child)};
+        if word.int_value!=0 || !self.source_slice_equals(source,length,word.str_offset,word.str_len,"usize",5) { return false; }
+        let cleanup:AstNode=unsafe{*(nodes+address.next_sibling)};
+        if cleanup.kind!=AstKind::FieldDecl || cleanup.next_sibling!=0 || cleanup.first_child==0 || cleanup.first_child>=count
+            || !self.source_slice_equals(source,length,cleanup.str_offset,cleanup.str_len,"cleanup",7) { return false; }
+        let entry:AstNode=unsafe{*(nodes+cleanup.first_child)};
+        if entry.int_value!=0 || !self.source_slice_equals(source,length,entry.str_offset,entry.str_len,"usize",5) { return false; }
+        return true;
+    }
+
+    // A boxed heap-word handle keeps its generation-checked backing allocation.
+    // Reopening it requires a consuming cleanup registration for the restored owner.
+    pub fn box_word_cleanup(self:&Self,nodes:*const AstNode,count:usize,binding:AstNode,
+        source:*const u8,length:usize)->bool {
+        let next:usize=binding.next_sibling;
+        if next==0 || next>=count { return false; }
+        let defer_node:AstNode=unsafe{*(nodes+next)};
+        let call:usize=defer_node.first_child;
+        if defer_node.kind!=AstKind::DeferStmt || defer_node.int_value!=1 || call==0 || call>=count { return false; }
+        let callee:usize=unsafe{(*(nodes+call)).first_child};
+        if callee==0 || callee>=count { return false; }
+        let symbol:AstNode=unsafe{*(nodes+callee)};
+        let argument:usize=symbol.next_sibling;
+        if symbol.kind!=AstKind::ExprIdent || argument==0 || argument>=count
+            || !self.source_slice_equals(source,length,symbol.str_offset,symbol.str_len,"native_heap_words_close",23) { return false; }
+        let owner:AstNode=unsafe{*(nodes+argument)};
+        return owner.kind==AstKind::ExprIdent && owner.next_sibling==0 && self.same_source_text(source,length,binding,owner);
+    }
+
+    // The backing allocation must have an owning leaf, never a POD copy
+    // hidden in a value field or a fixed array.
+    pub fn box_word_fields_valid(self:&Self,nodes:*const AstNode,count:usize,record:usize,
+        source:*const u8,length:usize,depth:usize)->bool {
+        if record==0 || record>=count || depth>=32 { return false; }
+        let mut field:usize=unsafe{(*(nodes+record)).first_child};
+        while field!=0 && field<count {
+            let member:AstNode=unsafe{*(nodes+field)};
+            let typ:usize=member.first_child;
+            if typ==0 || typ>=count { return false; }
+            let declared:AstNode=unsafe{*(nodes+typ)};
+            let child:usize=self.cleanup_storage_record(nodes,count,typ,source,length);
+            if child!=0 {
+                let name:AstNode=unsafe{*(nodes+child)};
+                if self.source_slice_equals(source,length,name.str_offset,name.str_len,"NativeHeapWords",15) {
+                    if declared.int_value!=1
+                        || !self.source_slice_equals(source,length,declared.str_offset,declared.str_len,"NativeHeapWords",15) { return false; }
+                } else if !self.box_word_fields_valid(nodes,count,child,source,length,depth+1) { return false; }
+            } else {
+                let mut offset:usize=0;
+                while offset+15<=declared.str_len {
+                    if self.source_slice_equals(source,length,declared.str_offset+offset,15,"NativeHeapWords",15) { return false; }
+                    offset=offset+1;
+                }
+            }
+            field=member.next_sibling;
+        }
+        return field==0;
+    }
+
     pub fn heap_box_record(self:&Self,nodes:*const AstNode,count:usize,call:usize,
         source:*const u8,length:usize)->usize {
         let operation:u32=self.heap_box_operation(nodes,count,call,source,length);
@@ -6040,21 +6147,18 @@ impl Sema {
         }
         let handle_type:AstNode=unsafe{*(nodes+handle)};
         let box_decl:usize=self.cleanup_storage_record(nodes,count,handle,source,length);
-        if box_decl==0 || !self.source_slice_equals(source,length,handle_type.str_offset,handle_type.str_len,"NativeHeapBox",13) { return 0; }
-        let box_field:usize=unsafe{(*(nodes+box_decl)).first_child};
-        if box_field==0 || box_field>=count { return 0; }
-        let address:AstNode=unsafe{*(nodes+box_field)};
-        if address.kind!=AstKind::FieldDecl || address.next_sibling!=0 || address.first_child==0 || address.first_child>=count
-            || !self.source_slice_equals(source,length,address.str_offset,address.str_len,"address",7) { return 0; }
-        let word:AstNode=unsafe{*(nodes+address.first_child)};
-        if word.int_value!=0 || !self.source_slice_equals(source,length,word.str_offset,word.str_len,"usize",5) { return 0; }
+        if !self.source_slice_equals(source,length,handle_type.str_offset,handle_type.str_len,"NativeHeapBox",13)
+            || !self.heap_box_layout(nodes,count,box_decl,source,length) { return 0; }
         let record:usize=self.cleanup_storage_record(nodes,count,payload,source,length);
-        if record==0 || self.slice_scalar_type(nodes,count,payload,source,length,true)!=0 { return 0; }
+        if record==0 || self.slice_scalar_type(nodes,count,payload,source,length,true)!=0
+            || !self.box_word_fields_valid(nodes,count,record,source,length,0) { return 0; }
         let nested:bool=self.owned_cleanup_leaf(nodes,count,record,source,length,0)!=0;
         if !nested && !self.ownership_pod_type(nodes,count,record,source,length,0) { return 0; }
         let nominal:AstNode=unsafe{*(nodes+record)};
         if self.source_slice_equals(source,length,nominal.str_offset,nominal.str_len,"NativeHeapBox",13) { return 0; }
+        let heap_words:bool=self.source_slice_equals(source,length,nominal.str_offset,nominal.str_len,"NativeHeapWords",15);
         if operation==2 {
+            if heap_words && !self.box_word_cleanup(nodes,count,binding,source,length) { return 0; }
             if operand.next_sibling==0 && (!nested
                 || self.owned_tree_cleanup(nodes,count,expression.parent,source,length)==call) { return record; }
             return 0;
@@ -6064,6 +6168,7 @@ impl Sema {
         if name==0 || name>=count { return 0; }
         let symbol:AstNode=unsafe{*(nodes+name)};
         if symbol.kind!=AstKind::ExprIdent || symbol.next_sibling!=0 { return 0; }
+        if heap_words && !self.source_slice_equals(source,length,symbol.str_offset,symbol.str_len,"native_heap_words_close",23) { return 0; }
         if nested {
             let module_index:usize=self.find_enclosing_module(nodes,count,call);
             if module_index!=0 && (literal || operation==3)

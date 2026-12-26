@@ -9,7 +9,7 @@ static mut word_keys:[u64;32]=0;
 
 pub struct NativeHeapWords { slot:usize; generation:u64; length:usize; }
 // Created and opened only by the compiler's consuming heap operations.
-pub struct NativeHeapBox { address:usize; }
+pub struct NativeHeapBox { address:usize; cleanup:usize; }
 pub enum NativeHeapWordRead { Value(u64), Invalid }
 
 pub fn native_owned_record_allocate(size:usize)->*mut u8 {
@@ -100,6 +100,10 @@ pub fn native_heap_words_close(owner:sole NativeHeapWords)->void {
     let data:*mut u64=native_heap_word_address(owner.slot);
     let address:usize=unsafe{data as usize};
     native_owned_record_release(unsafe{address as *mut u8});
+}
+
+impl NativeHeapWords {
+    pub fn close(self:sole Self)->void { native_heap_words_close(self); }
 }
 
 // Preserve the caller's allocation if a replacement cannot be claimed.
