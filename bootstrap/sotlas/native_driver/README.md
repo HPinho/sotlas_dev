@@ -173,8 +173,10 @@ Executable input uses `main_entry() -> u32`. `--compiler` selects the checked
 `sotlas_linux_main(argc: u64, argv: *const *const u8) -> u32` process ABI, which
 receives the kernel's actual argument vector. Unknown options are rejected.
 
-Input must be smaller than 2 MiB. Source storage reserves another 2 MiB for
-synthetic symbols. Compiler tables are bounded and exhausted buffers fail
+Ordinary single-file input must be smaller than 2 MiB. Compiler sources can
+use up to 3 MiB with `--compiler` for an executable or `--compiler-object`
+for a relocatable object. The input and synthetic symbols share a 4 MiB
+buffer. Compiler tables are bounded and exhausted buffers fail
 closed. Output is created only after frontend, lowering and linking succeed;
 an I/O failure during writing can leave a partial file. Newly created outputs
 use mode 0755; existing files retain their permissions.

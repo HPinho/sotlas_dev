@@ -365,6 +365,20 @@ module syscall_probe;
         self.assertEqual(output.read_bytes()[:2], b"MZ")
 
     @unittest.skipUnless(LINUX_X64, "execution requires Linux x86-64")
+    def test_single_file_compiler_object_uses_compiler_source_limit(self):
+        entry = self.directory / "large-compiler-input.sotlas"
+        entry.write_bytes(b"module gate; pub fn main_entry()->u32{return 42;}" + b" " * 2097152)
+        output = self.directory / "large-compiler-input.o"
+        marker = b"existing object"
+        output.write_bytes(marker)
+        environment = {"PATH": str(self.directory / "no-tools")}
+
+        self.run_tool([str(self.seed), str(entry), str(output), "--object"], expected=3, env=environment)
+        self.assertEqual(output.read_bytes(), marker)
+        self.run_tool([str(self.seed), str(entry), str(output), "--compiler-object"], env=environment)
+        self.assertEqual(output.read_bytes()[:4], b"\x7fELF")
+
+    @unittest.skipUnless(LINUX_X64, "execution requires Linux x86-64")
     def test_cross_compiles_macho_without_host_tools(self):
         source = self.directory / "mac_sample.sotlas"
         source.write_text("module gate; fn twice(x:u32)->u32{return x*2;} pub fn main_entry()->u32{return twice(21);}")
@@ -989,7 +1003,7 @@ module syscall_probe;
         reference = self.directory / "reference.o"
         native = self.directory / "native.o"
         self.run_tool([str(self.producer), "--compile-obj", str(merged), str(reference)], 180)
-        self.run_tool([str(self.seed), str(merged), str(native), "--object"], 600, env=environment)
+        self.run_tool([str(self.seed), str(merged), str(native), "--compiler-object"], 600, env=environment)
         self.assertEqual(reference.read_bytes(), native.read_bytes())
         stage2, stage3 = self.directory / "stage2", self.directory / "stage3"
         self.run_tool([str(self.seed), str(merged), str(stage2), "--compiler"], 600, env=environment)

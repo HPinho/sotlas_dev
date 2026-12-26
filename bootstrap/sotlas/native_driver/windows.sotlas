@@ -1122,6 +1122,9 @@ fn driver_compile_single(argc: u64, argv: *const *const u8) -> u32 {
             object_only = true;
         } else if option_equals(option, "--compiler", 10) {
             compiler_entry = true;
+        } else if option_equals(option, "--compiler-object", 17) {
+            compiler_entry = true;
+            object_only = true;
         } else if option_equals(option, "--windows", 9) {
             windows = true;
         } else {
@@ -1147,8 +1150,9 @@ fn driver_read_single(input_name: *const u8, output_name: *const u8,
     let input_fd: u64 = opened as u64;
     let source: *mut u8 = unsafe { driver_source_bytes as *mut u8 };
     let mut source_length: usize = 0;
-    while source_length < 2097152 {
-        let available: u64 = 2097152 - source_length;
+    let limit:usize=if compiler_entry { 3145728 } else { 2097152 };
+    while source_length < limit {
+        let available: u64 = (limit-source_length) as u64;
         let got: i64 = windows_read(input_fd, unsafe { source + source_length }, available);
         if got == -4 { continue; }
         if got < 0 { let closed_error: i64 = windows_close(input_fd); return fail(3); }
@@ -1156,7 +1160,7 @@ fn driver_read_single(input_name: *const u8, output_name: *const u8,
         source_length = source_length + (got as usize);
     }
     let closed: i64 = windows_close(input_fd);
-    if closed < 0 || source_length == 0 || source_length == 2097152 { return fail(3); }
+    if closed < 0 || source_length == 0 || source_length == limit { return fail(3); }
     return driver_compile_loaded(source_length, output_name, object_only, compiler_entry, check_only, windows);
 }
 

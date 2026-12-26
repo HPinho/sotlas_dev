@@ -14,9 +14,9 @@ This checkpoint reports executable deliveries and remaining gates separately.
 [CI #1536](https://github.com/HPinho/sotlas_dev/actions/runs/51862160533)
 passed for `4ab81256709fa3b62fcbef3bd83a9931c832ce56`.
 
-Compiler builds can read up to 3 MiB of project source. The ordinary native
-program and single-file limits remain 2 MiB. The hosted object producer uses
-the same 3 MiB bound when compiling the driver for the bootstrap.
+Compiler builds can read up to 3 MiB of project source. The single-file
+`--compiler` and `--compiler-object` modes use the same bound as the hosted
+bootstrap producer. Ordinary native programs have a 2 MiB source limit.
 
 At the start of each delivery, check the full CI workflow for pushes to
 `main`. Use the newest commit on the main branch with a successful full
