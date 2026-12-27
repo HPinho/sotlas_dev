@@ -1672,17 +1672,20 @@ pub fn target_module_validate_calls(
                                 // A typed native object boundary carries the
                                 // owning slots in the link name. Foreign
                                 // declarations still accept only plain slots.
-                                let mut expected_role:u64=0;
-                                if (callee.flags&TARGET_FUNCTION_BOX_ABI)!=0 {
-                                    let cursor:usize=18+(argument_index as usize)*2;
-                                    if cursor+2>=callee.name.length { return false; }
-                                    let kind:*const u8=unsafe{source+callee.name.offset+cursor};
-                                    if unsafe{*kind}==48 && unsafe{*(kind+1)}==100 && unsafe{*(kind+2)}!=95 {
-                                        if parameter.type_tag!=TargetTypeTag::Pointer { return false; }
-                                        expected_role=1;
+                                if (callee.flags & TARGET_FUNCTION_BOX_ABI) == 0 {
+                                    if actual_role != 0 { return false; }
+                                } else {
+                                    let cursor: usize = 18 + (argument_index as usize) * 2;
+                                    if cursor + 2 >= callee.name.length { return false; }
+                                    let kind: *const u8 = unsafe { source + callee.name.offset + cursor };
+                                    let mut expected_role: u64 = 0;
+                                    if unsafe { *kind } == 48 && unsafe { *(kind + 1) } == 100
+                                        && unsafe { *(kind + 2) } != 95 {
+                                        if parameter.type_tag != TargetTypeTag::Pointer { return false; }
+                                        expected_role = 1;
                                     }
+                                    if actual_role != expected_role { return false; }
                                 }
-                                if actual_role!=expected_role { return false; }
                             } else {
                                 if parameter.value_id == TARGET_VALUE_NONE
                                     || parameter.value_id > target_section.value_count {
