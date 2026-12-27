@@ -2,25 +2,31 @@ module sotlas::runtime::owned_heap;
 
 // The native profile uses a bounded heap for lexical owned records. The
 // compiler keeps each address private until its consuming cleanup completes.
-static mut record_slots:[u64;4096]=0;
+static mut record_slots:[u64;4128]=0;
 static mut record_claims:[u64;32]=0;
 static mut word_epochs:[u64;32]=0;
 static mut word_keys:[u64;32]=0;
 
 pub struct NativeHeapWords { slot:usize; generation:u64; length:usize; }
+pub struct NativeOwnedBytes { base:*mut u8; length:usize; }
 // Created and opened only by the compiler's consuming heap operations.
 pub struct NativeHeapBox { address:usize; cleanup:usize; }
 pub enum NativeHeapWordRead { Value(u64), Invalid }
 
 pub fn native_owned_record_allocate(size:usize)->*mut u8 {
     if size==0 || size>1024 { return null; }
+    return native_owned_box_allocate(size);
+}
+
+pub fn native_owned_box_allocate(size:usize)->*mut u8 {
+    if size==0 || size>1032 { return null; }
     let claims:*mut u64=unsafe{record_claims as *mut u64};
     let storage:*mut u64=unsafe{record_slots as *mut u64};
     let mut slot:usize=0;
     while slot<32 {
         let claim:*mut u64=unsafe{claims+slot};
         if unsafe{__atomic_cmpxchg_u64(claim,0,1)}==0 {
-            let row:*mut u64=unsafe{storage+slot*128};
+            let row:*mut u64=unsafe{storage+slot*129};
             let location:usize=unsafe{row as usize};
             return unsafe{location as *mut u8};
         }
@@ -34,14 +40,14 @@ pub fn native_owned_record_release(address:*mut u8)->void {
     let location:usize=unsafe{address as usize};
     if location<storage { return; }
     let offset:usize=location-storage;
-    if offset>=32768 || offset%1024!=0 { return; }
+    if offset>=33024 || offset%1032!=0 { return; }
     let claims:*mut u64=unsafe{record_claims as *mut u64};
-    unsafe{__atomic_store_u64(claims+offset/1024,0);}
+    unsafe{__atomic_store_u64(claims+offset/1032,0);}
 }
 
 fn native_heap_word_address(slot:usize)->*mut u64 {
     let storage:*mut u64=unsafe{record_slots as *mut u64};
-    return unsafe{storage+slot*128};
+    return unsafe{storage+slot*129};
 }
 
 // The address stays in the runtime. Programs transfer the sole handle.
@@ -52,7 +58,7 @@ pub fn native_heap_words_open(length:usize)->sole NativeHeapWords {
     if block==null { return owner; }
     let base:usize=unsafe{(record_slots as *mut u64) as usize};
     let address:usize=unsafe{block as usize};
-    let slot:usize=(address-base)/1024;
+    let slot:usize=(address-base)/1032;
     let epochs:*mut u64=unsafe{word_epochs as *mut u64};
     let generation:u64=unsafe{__atomic_load_u64(epochs+slot)};
     if generation==18446744073709551615 {
@@ -125,4 +131,41 @@ pub fn native_heap_words_resize(owner:sole NativeHeapWords,length:usize)->sole N
     }
     native_heap_words_close(owner);
     return replacement;
+}
+
+// The allocation pointer never leaves the consuming/borrowing API.
+pub fn native_owned_bytes_open(length:usize)->sole NativeOwnedBytes {
+    let base:*mut u8=native_owned_record_allocate(length);
+    if base==null { return NativeOwnedBytes{base:null,length:0}; }
+    let mut index:usize=0;
+    while index<length {
+        unsafe{*(base+index)=0;}
+        index=index+1;
+    }
+    return NativeOwnedBytes{base:base,length:length};
+}
+
+@box_abi pub fn native_owned_bytes_ready(owner:direct NativeOwnedBytes)->bool {
+    return owner.base!=null;
+}
+
+@box_abi pub fn native_owned_bytes_get(owner:direct NativeOwnedBytes,index:usize)->u8 {
+    if !native_owned_bytes_ready(owner) || index>=owner.length { return 0; }
+    let base:*mut u8=owner.base;
+    return unsafe{*(base+index)};
+}
+
+@box_abi pub fn native_owned_bytes_set(owner:direct NativeOwnedBytes,index:usize,value:u8)->bool {
+    if !native_owned_bytes_ready(owner) || index>=owner.length { return false; }
+    let base:*mut u8=owner.base;
+    unsafe{*(base+index)=value;}
+    return true;
+}
+
+@box_abi pub fn native_owned_bytes_close(owner:sole NativeOwnedBytes)->void {
+    native_owned_record_release(owner.base);
+}
+
+impl NativeOwnedBytes {
+    pub fn close(self:sole Self)->void { native_owned_bytes_close(self); }
 }

@@ -1,0 +1,8 @@
+module heap_box_pointer_forgery;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let forged:sole NativeOwnedBytes=NativeOwnedBytes{base:null,length:1};
+    let owner:sole NativeHeapBox=heap_pack(forged,native_owned_bytes_close);
+    return 0;
+}

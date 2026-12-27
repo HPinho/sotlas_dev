@@ -33,7 +33,7 @@ impl Parser {
             cursor: 0,
             nodes: node_buf,
             node_capacity: node_cap,
-            node_count: 1, // 0 Ã© reservado como NULL_INDEX
+            node_count: 1, // 0 ÃƒÂ© reservado como NULL_INDEX
             error_count: 0,
             error_line: 0,
             error_col: 0,
@@ -376,11 +376,18 @@ impl Parser {
 
         if self.match_token(TokenKind::KwModule) {
             self.advance();
-            // Consome identificadores de mÃ³dulo separados por ::
+            let name_start:usize=self.current().span.offset;
+            let mut name_end:usize=name_start;
             while !self.is_at_end() && !self.match_token(TokenKind::SemiColon) {
+                let token:Token=self.current();
+                name_end=token.span.offset+token.span.length;
                 self.advance();
             }
             if self.match_token(TokenKind::SemiColon) {
+                unsafe {
+                    (*(self.nodes+mod_node)).str_offset=name_start;
+                    (*(self.nodes+mod_node)).str_len=name_end-name_start;
+                }
                 self.advance();
             }
         }
@@ -400,7 +407,7 @@ impl Parser {
             }
         }
 
-        // Persiste todas as declaraÃ§Ãµes de topo como filhos do mÃ³dulo.
+        // Persiste todas as declaraÃƒÂ§ÃƒÂµes de topo como filhos do mÃƒÂ³dulo.
         while !self.is_at_end() {
             if self.match_token(TokenKind::KwModule) {
                 self.advance();

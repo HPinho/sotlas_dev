@@ -3300,7 +3300,8 @@ pub fn emit_elf64_module_object(
                     if callback>=ir.function_count || call_patch_count>=16384 { return false; }
                     let glue:TargetFunction=unsafe{*(functions+callback)};
                     if glue.flags!=TARGET_FUNCTION_BOX_GLUE || glue.return_type!=TargetTypeTag::Void
-                        || glue.parameter_count!=1 || unsafe{(*(parameters+glue.first_parameter)).type_tag}!=TargetTypeTag::Pointer
+                        || glue.parameter_count!=2 || unsafe{(*(parameters+glue.first_parameter)).type_tag}!=TargetTypeTag::Pointer
+                        || unsafe{(*(parameters+glue.first_parameter+1)).type_tag}!=TargetTypeTag::U64
                         || !append_object_triple(output,capacity,&mut code,72,141,5) { return false; }
                     unsafe { g_object_call_offsets[call_patch_count as usize]=code;g_object_call_functions[call_patch_count as usize]=callback; }
                     call_patch_count=call_patch_count+1;
@@ -3309,8 +3310,11 @@ pub fn emit_elf64_module_object(
                 } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_DROP {
                     let callback:TargetOperand=unsafe{*(operands+instruction.first_operand)};
                     let payload:TargetOperand=unsafe{*(operands+instruction.first_operand+1)};
+                    let mode:TargetOperand=unsafe{*(operands+instruction.first_operand+2)};
                     if !append_object_slot_load_rax64(output,capacity,&mut code,payload.value_id-slot_base)
                         || !append_object_rax_to_argument(output,capacity,&mut code,0)
+                        || !append_object_slot_load_rax64(output,capacity,&mut code,mode.value_id-slot_base)
+                        || !append_object_rax_to_argument(output,capacity,&mut code,1)
                         || !append_object_slot_load_rax64(output,capacity,&mut code,callback.value_id-slot_base)
                         || !append_object_byte(output,capacity,&mut code,255)
                         || !append_object_byte(output,capacity,&mut code,208) { return false; }
@@ -7545,7 +7549,7 @@ fn elf_slice_abi_machine_type(code:u32)->u32 {
     if code==10 { return TargetTypeTag::I64 as u32; }
     if code==11 { return TargetTypeTag::Bool as u32; }
     if code==12 { return TargetTypeTag::Void as u32; }
-    if code==13 { return TargetTypeTag::Pointer as u32; }
+    if code>=14 && code<=16 { return TargetTypeTag::Pointer as u32; }
     if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 || code==161 || code==162 || code==163 { return TargetTypeTag::Pointer as u32; }
     return 0;
 }
@@ -7569,7 +7573,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         let code:u32=high*16+low;
         let typ:u32=elf_slice_abi_machine_type(code);
         if typ==0 { return false; }
-        let box_owner:bool=code==13;
+        let box_owner:bool=code>=14 && code<=16;
         let slice:bool=typ==TargetTypeTag::Pointer as u32 && !box_owner;
         if box_owner { box_count=box_count+1; }
         if box_count!=0 && (slice || view_count!=0) { return false; }
@@ -7587,6 +7591,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         if cursor>=length { return false; }
         if unsafe{*(object+cursor)}==95 {
             if length-cursor<2 || unsafe{*(object+cursor+1)}==0 { return false; }
+            if code==16 { return false; }
             if slice || box_owner {
                 if carrier && ((code==161 && mutable_count!=0)
                     || (code==162 && (mutable_count==0 || mutable_count!=view_count))

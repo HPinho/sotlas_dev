@@ -164,6 +164,68 @@ pub fn main_entry()->u32 {
         self.build("elf", modules, expected=9)
         self.assertEqual(self.output("elf").read_bytes(), previous_image)
 
+    def test_separate_modules_open_owned_pointer_boxes_by_exact_type(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native/owned_heap.sotlas"
+        producer = self.directory / "typed box producer.sotlas"
+        producer.write_text(runtime.read_text(encoding="utf-8") + '''
+struct Payload { pub data:sole NativeOwnedBytes; pub marker:u32; }
+
+@box_abi pub fn make_bytes()->sole NativeHeapBox {
+    let data:sole NativeOwnedBytes=native_owned_bytes_open(32);
+    native_owned_bytes_set(data,7,42);
+    let result:sole NativeHeapBox=heap_pack(data,native_owned_bytes_close);
+    return result;
+}
+@box_abi pub fn make_payload()->sole NativeHeapBox {
+    let data:sole NativeOwnedBytes=native_owned_bytes_open(16);
+    let result:sole NativeHeapBox=heap_pack(Payload{data:data,marker:42},close);
+    return result;
+}
+''', encoding="utf-8")
+        consumer = self.directory / "typed box consumer.sotlas"
+        source = '''
+module sotlas :: runtime :: owned_heap;
+struct NativeHeapBox { address:usize; cleanup:usize; }
+struct NativeOwnedBytes { base:*mut  u8; length:usize; }
+struct Payload { pub data:sole NativeOwnedBytes; pub marker:u32; }
+
+@box_abi fn make_bytes()->sole NativeHeapBox;
+@box_abi fn make_payload()->sole NativeHeapBox;
+@box_abi fn native_owned_bytes_close(owner:sole NativeOwnedBytes)->void;
+@box_abi fn native_owned_bytes_get(owner:direct NativeOwnedBytes,index:usize)->u8;
+
+pub fn main_entry()->u32 {
+    let mut index:u32=0;
+    while index<96 {
+        let first:sole NativeHeapBox=make_bytes();
+        using native_owned_bytes_close let data:sole NativeOwnedBytes=heap_unpack(first);
+        if native_owned_bytes_get(data,7)!=42 { return 1; }
+        let second:sole NativeHeapBox=make_payload();
+        using .close let payload:sole Payload=heap_unpack(second);
+        if payload.marker!=42 { return 2; }
+        index=index+1;
+    }
+    return 42;
+}
+'''
+        consumer.write_text(source, encoding="utf-8")
+        modules = self.manifest("typed box modules", [producer, consumer])
+        for target in ("elf", "pe", "macho"):
+            with self.subTest(target=target):
+                self.build(target, modules)
+                self.verify(target)
+
+        if sys.platform.startswith("linux"):
+            for altered in (
+                source.replace("marker:u32", "marker:i32"),
+                source.replace("module sotlas :: runtime :: owned_heap;", "module unrelated;"),
+            ):
+                consumer.write_text(altered, encoding="utf-8")
+                self.build("elf", modules)
+                result = subprocess.run([str(self.output("elf"))], check=False,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
+
     def test_box_abi_rejects_incompatible_ownership_or_descriptor(self):
         malformed = self.source("box wrong layout", '''
 struct NativeHeapBox { address:usize; }

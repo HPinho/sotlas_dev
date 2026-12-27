@@ -1306,11 +1306,13 @@ pub fn target_module_validate_cfg(
                         || instruction.operand_count!=0 { return false; }
                 } else if instruction.opcode==TargetOpcode::Call && instruction.flags==TARGET_CALL_BOX_DROP {
                     if instruction.type_tag!=TargetTypeTag::Void || instruction.result_value!=0
-                        || instruction.operand_count!=2 { return false; }
+                        || instruction.operand_count!=3 { return false; }
                     let callback:TargetOperand=unsafe{*(operands+instruction.first_operand)};
                     let payload:TargetOperand=unsafe{*(operands+instruction.first_operand+1)};
+                    let mode:TargetOperand=unsafe{*(operands+instruction.first_operand+2)};
                     if !target_value_matches(values,target_section.value_count,callback.value_id,TargetTypeTag::Pointer)
-                        || !target_value_matches(values,target_section.value_count,payload.value_id,TargetTypeTag::Pointer) { return false; }
+                        || !target_value_matches(values,target_section.value_count,payload.value_id,TargetTypeTag::Pointer)
+                        || !target_value_matches(values,target_section.value_count,mode.value_id,TargetTypeTag::U64) { return false; }
                 } else if instruction.opcode == TargetOpcode::Call {
                     // New Sotlas AST lowering writes a typed capability profile;
                     // older hand-authored IR may omit it (both fields zero).
@@ -1679,11 +1681,13 @@ pub fn target_module_validate_calls(
                                     if cursor + 2 >= callee.name.length { return false; }
                                     let kind: *const u8 = unsafe { source + callee.name.offset + cursor };
                                     let mut expected_role: u64 = 0;
-                                    if unsafe { *kind } == 48 && unsafe { *(kind + 1) } == 100
-                                        && unsafe { *(kind + 2) } != 95 {
-                                        if parameter.type_tag != TargetTypeTag::Pointer { return false; }
-                                        expected_role = 1;
+                                    let high:u8=unsafe{*kind};
+                                    let low:u8=unsafe{*(kind+1)};
+                                    if unsafe{*(kind+2)}!=95 {
+                                        if high==48 && (low==101 || low==102) { expected_role=1; }
+                                        if high==49 && low==48 { expected_role=3; }
                                     }
+                                    if expected_role!=0 && parameter.type_tag!=TargetTypeTag::Pointer { return false; }
                                     if actual_role != expected_role { return false; }
                                 }
                             } else {

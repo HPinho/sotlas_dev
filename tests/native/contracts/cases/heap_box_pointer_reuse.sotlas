@@ -1,0 +1,8 @@
+module heap_box_pointer_reuse;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let data:sole NativeOwnedBytes=native_owned_bytes_open(16);
+    let box:sole NativeHeapBox=heap_pack(data,native_owned_bytes_close);
+    return native_owned_bytes_get(data,0) as u32;
+}

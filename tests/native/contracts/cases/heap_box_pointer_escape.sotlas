@@ -1,0 +1,8 @@
+module heap_box_pointer_escape;
+import sotlas::runtime::owned_heap::*;
+
+fn expose(owner:direct NativeOwnedBytes)->*mut u8 {
+    return owner.base;
+}
+
+pub fn main_entry()->u32 { return 0; }
