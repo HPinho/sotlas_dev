@@ -1,0 +1,41 @@
+module heap_raw_pointer_transfer;
+import sotlas::runtime::owned_heap::*;
+
+enum Status { Ok, Err(u32) }
+enum Value { Ok(u32), Err(u32) }
+fn failure()->Value { return Value::Err(7); }
+
+fn make()->sole *mut u8 {
+    let owner:sole *mut u8=native_owned_record_allocate(1);
+    if owner!=null { unsafe { *owner=42; } }
+    return owner;
+}
+fn relay(owner:sole *mut u8)->sole *mut u8 {
+    let transferred:sole *mut u8=owner;
+    return transferred;
+}
+fn consume(owner:sole *mut u8)->u32 {
+    if owner==null { return 1; }
+    let stored:u8=unsafe{*owner};
+    return stored as u32;
+}
+fn ignored(owner:sole *mut u8,value:u32)->void {}
+fn one(early:bool)->Status {
+    let owner:sole *mut u8=make();
+    if owner==null { return Status::Err(1); }
+    let transferred:sole *mut u8=relay(owner);
+    if early { ignored(transferred,failure()?); }
+    else if consume(transferred)!=42 { return Status::Err(2); }
+    return Status::Ok;
+}
+pub fn main_entry()->u32 {
+    let mut step:u32=0;
+    while step<96 {
+        match one(step%2==0) {
+            Status::Ok => { if step%2==0 { return 1; } },
+            Status::Err(code) => { if code!=7 || step%2!=0 { return 2; } },
+        }
+        step=step+1;
+    }
+    return 0;
+}

@@ -1,0 +1,30 @@
+module heap_raw_pointer_using;
+import sotlas::runtime::owned_heap::*;
+
+fn access(owner:direct *mut u8)->u8 {
+    return unsafe{*owner};
+}
+
+enum Result { Ok, Err(u32) }
+fn fail()->Result { return Result::Err(7); }
+
+fn scoped(early:bool)->Result {
+    using native_owned_record_release let owner:sole *mut u8=native_owned_record_allocate(1);
+    if owner==null { return Result::Err(1); }
+    unsafe { *owner=42; }
+    if access(owner)!=42 { return Result::Err(2); }
+    if early { fail()?; }
+    return Result::Ok;
+}
+
+pub fn main_entry()->u32 {
+    let mut step:u32=0;
+    while step<80 {
+        match scoped(step%2==0) {
+            Result::Ok => { if step%2==0 { return 1; } },
+            Result::Err(code) => { if code!=7 || step%2!=0 { return 2; } },
+        }
+        step=step+1;
+    }
+    return 0;
+}

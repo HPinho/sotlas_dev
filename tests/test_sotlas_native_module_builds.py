@@ -226,6 +226,74 @@ pub fn main_entry()->u32 {
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
 
+    def test_enum_box_identity_includes_discriminants_and_payload_layout(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native/owned_heap.sotlas"
+        declaration = '''
+struct Detail { pub value:u32; }
+enum Reply { Empty=4, Ready(Detail)=9, Failed([u8; 2])=11 }
+'''
+        provider = self.directory / "enum provider.sotlas"
+        provider.write_text(runtime.read_text(encoding="utf-8") + declaration + '''
+fn close_reply(value:sole Reply)->void {}
+@box_abi pub fn prepare_reply()->sole NativeHeapBox {
+    let result:sole Reply=Reply::Ready(Detail{value:42});
+    let packed:sole NativeHeapBox=heap_pack(result,close_reply);
+    return packed;
+}
+@box_abi pub fn prepare_raw()->sole *mut u8 {
+    let raw:sole *mut u8=native_owned_record_allocate(1);
+    if raw!=null { unsafe { *raw=42; } }
+    return raw;
+}
+@box_abi pub fn read_raw(raw:direct *mut u8)->u8 {
+    if raw==null { return 0; }
+    return unsafe{*raw};
+}
+@box_abi pub fn consume_raw(raw:sole *mut u8)->void {}
+''', encoding="utf-8")
+        consumer = self.directory / "enum consumer.sotlas"
+        source = '''
+module sotlas::runtime::owned_heap;
+struct NativeHeapBox { address:usize; cleanup:usize; }
+''' + declaration + '''
+@box_abi fn prepare_reply()->sole NativeHeapBox;
+@box_abi fn prepare_raw()->sole *mut u8;
+@box_abi fn read_raw(raw:direct *mut u8)->u8;
+@box_abi fn consume_raw(raw:sole *mut u8)->void;
+@box_abi fn native_owned_raw_release(owner:sole *mut u8)->void;
+pub fn main_entry()->u32 {
+    let mut iteration:u32=0;
+    while iteration<96 {
+        let raw:sole *mut u8=prepare_raw();
+        if read_raw(raw)!=42 { return 3; }
+        if iteration%2==0 { consume_raw(raw); }
+        iteration=iteration+1;
+    }
+    let packed:sole NativeHeapBox=prepare_reply();
+    let result:sole Reply=heap_unpack(packed);
+    match result {
+        Reply::Empty => { return 1; },
+        Reply::Ready(detail) => { return detail.value as u32; },
+        Reply::Failed(bytes) => { return 2; },
+    }
+}
+'''
+        consumer.write_text(source, encoding="utf-8")
+        modules = self.manifest("enum box modules", [provider, consumer])
+        for target in ("elf", "pe", "macho"):
+            with self.subTest(target=target):
+                self.build(target, modules)
+                self.verify(target)
+        if sys.platform.startswith("linux"):
+            for altered in (
+                source.replace("Ready(Detail)=9", "Ready(Detail)=10"),
+                source.replace("pub value:u32", "pub value:i32"),
+            ):
+                consumer.write_text(altered, encoding="utf-8")
+                self.build("elf", modules)
+                result = subprocess.run([str(self.output("elf"))], check=False, capture_output=True)
+                self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
+
     def test_box_abi_rejects_incompatible_ownership_or_descriptor(self):
         malformed = self.source("box wrong layout", '''
 struct NativeHeapBox { address:usize; }

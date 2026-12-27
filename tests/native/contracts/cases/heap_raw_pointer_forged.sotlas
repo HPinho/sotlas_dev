@@ -1,0 +1,8 @@
+module heap_raw_pointer_forged;
+import sotlas::runtime::owned_heap::*;
+
+pub fn main_entry()->u32 {
+    let plain:*mut u8=native_owned_record_allocate(1);
+    using native_owned_record_release let owner:sole *mut u8=plain;
+    return 0;
+}

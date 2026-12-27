@@ -1,0 +1,10 @@
+module heap_raw_pointer_moved;
+import sotlas::runtime::owned_heap::*;
+
+fn consume(owner:sole *mut u8)->void {}
+pub fn main_entry()->u32 {
+    let owner:sole *mut u8=native_owned_record_allocate(1);
+    consume(owner);
+    let stale:u8=unsafe{*owner};
+    return stale as u32;
+}

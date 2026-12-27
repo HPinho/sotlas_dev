@@ -1,0 +1,5 @@
+module heap_raw_pointer_escape;
+import sotlas::runtime::owned_heap::*;
+
+fn escape(owner:direct *mut u8)->*mut u8 { return owner+1; }
+pub fn main_entry()->u32 { return 0; }

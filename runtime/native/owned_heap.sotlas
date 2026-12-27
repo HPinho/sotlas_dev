@@ -45,6 +45,9 @@ pub fn native_owned_record_release(address:*mut u8)->void {
     unsafe{__atomic_store_u64(claims+offset/1032,0);}
 }
 
+// Separately compiled owners return the allocation to this object's pool.
+@box_abi pub fn native_owned_raw_release(owner:sole *mut u8)->void {}
+
 fn native_heap_word_address(slot:usize)->*mut u64 {
     let storage:*mut u64=unsafe{record_slots as *mut u64};
     return unsafe{storage+slot*129};
