@@ -4503,6 +4503,23 @@ impl ScalarLowering {
                 return TARGET_VALUE_NONE;
             }
             let cast_type: TargetTypeTag = self.type_tag_for(cast_type_index);
+            if cast_type==TargetTypeTag::Pointer && expression.parent!=0 && expression.parent<self.node_count {
+                let boundary:AstNode=unsafe{*(self.nodes+expression.parent)};
+                if boundary.kind==AstKind::UnsafeExpr && boundary.parent!=0 && boundary.parent<self.node_count {
+                    let context:AstNode=unsafe{*(self.nodes+boundary.parent)};
+                    let sem:Sema=Sema::new();
+                    let mut owned_type:usize=0;
+                    if context.kind==AstKind::LetStmt { owned_type=context.first_child; }
+                    if context.kind==AstKind::ReturnStmt {
+                        let function:usize=sem.slice_enclosing_function(self.nodes,self.node_count,boundary.parent);
+                        owned_type=sem.raw_heap_result_type(self.nodes,self.node_count,function,self.source,self.source_len);
+                    }
+                    if sem.raw_heap_pointer_type(self.nodes,self.node_count,owned_type,self.source,self.source_len)
+                        && sem.raw_heap_pointer_source(self.nodes,self.node_count,expression.parent,owned_type,self.source,self.source_len) {
+                        return self.lower_expression(value_index,TargetTypeTag::Pointer,first_parameter,parameter_count);
+                    }
+                }
+            }
             let mut address_source: TargetTypeTag = self.condition_expression_type(value_index,first_parameter,parameter_count);
             if cast_type == TargetTypeTag::Pointer && value_node.kind == AstKind::ExprLiteral
                 && value_node.str_len != 0 && value_node.str_offset < self.source_len {
@@ -8172,8 +8189,12 @@ impl ScalarLowering {
                     let mut tag: TargetTypeTag = self.type_tag_for(child);
                     let nested: u32 = self.find_struct(typ.str_offset,typ.str_len);
                     let array: bool = typ.str_len != 0 && unsafe{*(self.source+typ.str_offset)} == 91;
-                    if typ.int_value != 0 || (!array && tag == TargetTypeTag::Invalid) || tag == TargetTypeTag::Void
-                        || (tag == TargetTypeTag::Pointer && (nested == 0 || !self.array_record_copyable(nested,0)))
+                    let sem:Sema=Sema::new();
+                    let nominal:usize=sem.cleanup_storage_record(self.nodes,self.node_count,child,self.source,self.source_len);
+                    let owned:bool=typ.int_value==1 && (sem.owned_bytes_record(self.nodes,self.node_count,nominal,self.source,self.source_len)
+                        || sem.raw_heap_pointer_type(self.nodes,self.node_count,child,self.source,self.source_len));
+                    if (typ.int_value != 0 && !owned) || (!array && tag == TargetTypeTag::Invalid) || tag == TargetTypeTag::Void
+                        || (!owned && tag == TargetTypeTag::Pointer && (nested == 0 || !self.array_record_copyable(nested,0)))
                         || self.field_total_count >= 256 { return self.reject(child); }
                     let mut width: u32 = self.scalar_memory_size(tag);let mut align: u32 = width;
                     if nested != 0 { width=self.struct_sizes[nested as usize-1];align=self.struct_alignments[nested as usize-1]; }
@@ -8382,6 +8403,9 @@ impl ScalarLowering {
                 let value: u32 = self.lower_expression(argument,typ,first_parameter,parameter_count);
                 if value == 0 || unsafe{(*(self.values+value as usize-1)).type_tag} != typ
                     || !self.cfg_store(destination,value,typ,argument) { return 0; }
+                let sem:Sema=Sema::new();
+                if sem.raw_heap_pointer_type(self.nodes,self.node_count,self.field_type_refs[field],self.source,self.source_len)
+                    && !self.cfg_clear_raw_owner(self.cfg_raw_owner_cell(argument),argument) { return 0; }
             }
             argument=unsafe{(*(self.nodes+argument)).next_sibling};ordinal=ordinal+1;
         }
@@ -9488,8 +9512,11 @@ impl ScalarLowering {
             let sem:Sema=Sema::new();
             if sem.raw_heap_pointer_type(self.nodes,self.node_count,type_index,self.source,self.source_len) {
                 let source_cell:u32=self.cfg_raw_owner_cell(value_index);
-                let explicit_cleanup:bool=sem.box_resource_cleanup(self.nodes,self.node_count,stmt,self.source,
-                    self.source_len,"native_owned_record_release",27);
+                let mut explicit_cleanup:bool=false;
+                if stmt.next_sibling!=0 && stmt.next_sibling<self.node_count {
+                    let next:AstNode=unsafe{*(self.nodes+stmt.next_sibling)};
+                    explicit_cleanup=sem.raw_heap_pointer_cleanup(self.nodes,self.node_count,next.first_child,self.source,self.source_len);
+                }
                 if !self.cfg_clear_raw_owner(source_cell,index)
                     || !self.cfg_bind_raw_owner(index,value,slot,!explicit_cleanup) { return self.reject(index); }
             } else if stmt.int_value == 1 && struct_id == 0 {
@@ -10066,7 +10093,7 @@ impl ScalarLowering {
         let result_type:u32=self.find_struct(declared.str_offset,declared.str_len);
         let nested:bool=source_type.kind!=AstKind::EnumDecl && sem.owned_cleanup_leaf(self.nodes,self.node_count,nominal,self.source,self.source_len,0)!=0;
         if record==0 || result_type==0
-            || (!nested && !sem.owned_bytes_record(self.nodes,self.node_count,nominal,self.source,self.source_len)
+            || (!nested && !sem.resource_enum(self.nodes,self.node_count,nominal) && !sem.owned_bytes_record(self.nodes,self.node_count,nominal,self.source,self.source_len)
                 && !self.array_record_copyable(record,0)) { return self.reject(call); }
         let size:u32=self.struct_sizes[record as usize-1];
         if size==0 || size>1016 || self.struct_alignments[record as usize-1]>8 { return self.reject(call); }
@@ -10134,10 +10161,62 @@ impl ScalarLowering {
         return self.mark_value_domain(value,typ);
     }
 
+    pub fn cfg_destroy_resource_enum(mut self:&mut Self,address:u32,record:u32,node:usize)->bool {
+        if record==0 || record as usize>self.struct_count { return false; }
+        let row:usize=record as usize-1;
+        let id:u32=self.find_enum(self.struct_name_offsets[row],self.struct_name_lens[row]);
+        if id==0 { return false; }
+        let enumeration:usize=id as usize-1;
+        let tag:u32=self.cfg_payload_load(address,TargetTypeTag::U32,node);
+        let done:u32=self.cfg_reserve_block();
+        let sem:Sema=Sema::new();
+        let mut variant:usize=self.enum_variant_starts[enumeration] as usize;
+        let end:usize=variant+self.enum_variant_counts[enumeration] as usize;
+        while variant<end {
+            if self.variant_field_counts[variant]!=0 {
+                let field:usize=self.variant_field_starts[variant] as usize;
+                let typ:usize=self.field_type_refs[field];
+                if typ!=0 && unsafe{(*(self.nodes+typ)).int_value}==1 {
+                    let active:u32=self.cfg_reserve_block();
+                    let next:u32=self.cfg_reserve_block();
+                    let wanted:u32=self.append_value(TargetTypeTag::U32,0,0);
+                    if wanted==0 || !self.append_instruction(TargetOpcode::ConstInt,wanted,TargetTypeTag::U32,0,0,node) { return false; }
+                    unsafe{(*(self.instructions+self.instruction_count-1)).immediate_bits=self.variant_values[variant];}
+                    if !self.query_branch(tag,wanted,86,active,next,node) { return false; }
+                    self.cfg_begin(active);
+                    let place:u32=self.payload_address(address,self.field_offsets[field],node);
+                    let mut argument:u32=place;
+                    let mut destructor:usize=self.heap_drop_runtime_function("native_owned_bytes_close",24);
+                    if sem.raw_heap_pointer_type(self.nodes,self.node_count,typ,self.source,self.source_len) {
+                        argument=self.cfg_payload_load(place,TargetTypeTag::Pointer,node);
+                        destructor=self.heap_drop_runtime_function("native_owned_record_release",27);
+                        if destructor==0 { destructor=self.heap_drop_runtime_function("native_owned_raw_release",24); }
+                    }
+                    if !self.cfg_heap_drop_call(destructor,0,TargetTypeTag::Void,argument,0,0,node)
+                        || !self.cfg_jump(done,node) { return false; }
+                    self.cfg_begin(next);
+                }
+            }
+            variant=variant+1;
+        }
+        if !self.cfg_jump(done,node) { return false; }
+        self.cfg_begin(done);
+        return true;
+    }
+
     pub fn cfg_destroy_box_value(mut self:&mut Self,address:u32,record:u32,nested:bool,
         selector:usize,call:usize)->bool {
         if nested { return self.cfg_destroy_owned_methods(address,record,call,selector,0); }
         let sem:Sema=Sema::new();
+        let row:usize=record as usize-1;
+        let enumeration:u32=self.find_enum(self.struct_name_offsets[row],self.struct_name_lens[row]);
+        if enumeration!=0 {
+            let variant:usize=self.enum_variant_starts[enumeration as usize-1] as usize;
+            let nominal:usize=unsafe{(*(self.nodes+self.variant_nodes[variant])).parent};
+            if sem.resource_enum(self.nodes,self.node_count,nominal) {
+                return self.cfg_destroy_resource_enum(address,record,call);
+            }
+        }
         let close:usize=sem.find_module_function(self.nodes,self.node_count,selector,self.source,self.source_len);
         return self.cfg_heap_drop_call(close,0,TargetTypeTag::Void,address,0,0,call);
     }
@@ -10582,6 +10661,12 @@ impl ScalarLowering {
                 valid=self.cfg_destroy_heap_elements(payload,destructor,first_parameter,parameter_count);
             } else if elements!=0 {
                 valid=self.cfg_destroy_array_elements(payload,elements) && self.cfg_release_owned_record(payload);
+            } else if sem.resource_enum_cleanup(self.nodes,self.node_count,payload,self.source,self.source_len)!=0 {
+                let callee:AstNode=unsafe{*(self.nodes+node.first_child)};
+                let receiver:AstNode=unsafe{*(self.nodes+callee.first_child)};
+                let local:usize=self.cfg_find_local(receiver.str_offset,receiver.str_len);
+                valid=local<self.local_count && self.cfg_destroy_resource_enum(
+                    self.local_value_ids[local],self.local_struct_ids[local],payload);
             } else if sem.owned_tree_method_root(self.nodes,self.node_count,payload,self.source,self.source_len)!=0 {
                 let callee:AstNode=unsafe{*(self.nodes+node.first_child)};
                 let receiver:AstNode=unsafe{*(self.nodes+callee.first_child)};

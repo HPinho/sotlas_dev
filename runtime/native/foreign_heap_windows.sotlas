@@ -1,0 +1,53 @@
+module sotlas::runtime::foreign_heap_windows;
+
+@extern(C) fn sotlas_windows_load_library(name:*const u16)->u64;
+@extern(C) fn sotlas_windows_get_proc_address(library:u64,name:*const u8)->u64;
+@extern(C) fn sotlas_windows_call_scalar(function:u64,arguments:*const u64)->u64;
+
+// kernel32 remains loaded for the process. Allocation and release use one
+// matched pair of entry points from that module.
+static mut native_foreign_library:[u64;1]=0;
+
+fn native_foreign_page_library()->u64 {
+    let state:*mut u64=unsafe{native_foreign_library as *mut u64};
+    let mut library:u64=unsafe{__atomic_load_u64(state)};
+    if library>1 { return library; }
+    if library==0 && unsafe{__atomic_cmpxchg_u64(state,0,1)}==0 {
+        let name:[u16;13]=[107,101,114,110,101,108,51,50,46,100,108,108,0];
+        library=sotlas_windows_load_library(unsafe{name as *const u16});
+        unsafe{__atomic_store_u64(state,library);}
+        return library;
+    }
+    while library==1 || library==0 {
+        library=unsafe{__atomic_load_u64(state)};
+        if library==0 { return 0; }
+    }
+    return library;
+}
+
+pub fn native_foreign_page_allocate(size:usize)->*mut u8 {
+    if size==0 { return null; }
+    let library:u64=native_foreign_page_library();
+    if library==0 { return null; }
+    let allocate:u64=sotlas_windows_get_proc_address(library,"VirtualAlloc");
+    let release:u64=sotlas_windows_get_proc_address(library,"VirtualFree");
+    if allocate==0 || release==0 { return null; }
+    let mut args:[u64;12]=0;
+    args[1]=size as u64;
+    args[2]=12288;
+    args[3]=4;
+    let address:u64=sotlas_windows_call_scalar(allocate,unsafe{args as *const u64});
+    return unsafe{address as *mut u8};
+}
+
+pub fn native_foreign_page_release(address:*mut u8)->void {
+    if address==null { return; }
+    let library:u64=native_foreign_page_library();
+    let release:u64=sotlas_windows_get_proc_address(library,"VirtualFree");
+    gate (release!=0) {}
+    let mut args:[u64;12]=0;
+    args[0]=unsafe{address as u64};
+    args[2]=32768;
+    let released:u32=sotlas_windows_call_scalar(release,unsafe{args as *const u64}) as u32;
+    gate (released!=0) {}
+}

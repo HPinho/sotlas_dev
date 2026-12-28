@@ -1687,6 +1687,13 @@ pub fn target_module_validate_calls(
                                         if high==48 && (low==101 || low==102) { expected_role=1; }
                                         if high==49 && low==49 { expected_role=1; }
                                         if high==49 && (low==48 || low==50) { expected_role=3; }
+                                        if high==98 || high==99 {
+                                            let mut digit:u8=16;
+                                            if low>=48 && low<=57 { digit=low-48; }
+                                            if low>=97 && low<=102 { digit=low-87; }
+                                            if digit>=16 || (high==99 && digit>=6) { return false; }
+                                            if digit%2==0 { expected_role=1; } else { expected_role=3; }
+                                        }
                                     }
                                     if expected_role!=0 && parameter.type_tag!=TargetTypeTag::Pointer { return false; }
                                     if actual_role != expected_role { return false; }

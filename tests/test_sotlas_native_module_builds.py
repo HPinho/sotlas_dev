@@ -294,6 +294,97 @@ pub fn main_entry()->u32 {
                 result = subprocess.run([str(self.output("elf"))], check=False, capture_output=True)
                 self.assertEqual(result.returncode, -signal.SIGILL, result.stderr)
 
+    def test_separate_modules_close_active_enum_resources(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native/owned_heap.sotlas"
+        declaration = '''
+enum Packet { Empty=1, Raw(sole *mut u64)=3, Bytes(sole NativeOwnedBytes)=5 }
+'''
+        provider = self.directory / "enum resource provider.sotlas"
+        provider.write_text(runtime.read_text(encoding="utf-8") + declaration + '''
+@box_abi pub fn make_packet(wide:bool)->sole NativeHeapBox {
+    if wide {
+        let value:sole *mut u64=unsafe{native_owned_record_allocate(8) as *mut u64};
+        let box:sole NativeHeapBox=heap_pack(Packet::Raw(value),close);
+        return box;
+    }
+    let value:sole NativeOwnedBytes=native_owned_bytes_open(16);
+    let box:sole NativeHeapBox=heap_pack(Packet::Bytes(value),close);
+    return box;
+}
+@box_abi pub fn make_wide()->sole *mut u64 {
+    let value:sole *mut u64=unsafe{native_owned_record_allocate(8) as *mut u64};
+    if value!=null { unsafe{*value=4294967338;} }
+    return value;
+}
+@box_abi pub fn read_wide(value:direct *mut u64)->u64 {
+    if value==null { return 0; }
+    return unsafe{*value};
+}
+''', encoding="utf-8")
+        consumer = self.directory / "enum resource consumer.sotlas"
+        source = '''
+module sotlas::runtime::owned_heap;
+struct NativeHeapBox { address:usize; cleanup:usize; }
+struct NativeOwnedBytes { base:*mut u8; length:usize; }
+''' + declaration + '''
+@box_abi fn make_packet(wide:bool)->sole NativeHeapBox;
+@box_abi fn make_wide()->sole *mut u64;
+@box_abi fn read_wide(value:direct *mut u64)->u64;
+@box_abi fn native_owned_raw_release(owner:sole *mut u8)->void;
+@box_abi fn native_owned_bytes_close(owner:sole NativeOwnedBytes)->void;
+pub fn main_entry()->u32 {
+    let mut iteration:u32=0;
+    while iteration<96 {
+        let wide:sole *mut u64=make_wide();
+        if read_wide(wide)!=4294967338 { return 1; }
+        let box:sole NativeHeapBox=make_packet(iteration%2==0);
+        using .close let packet:sole Packet=heap_unpack(box);
+        match packet {
+            Packet::Empty => { return 2; },
+            Packet::Raw(_) => { if iteration%2==1 { return 3; } },
+            Packet::Bytes(_) => { if iteration%2==0 { return 4; } },
+        }
+        iteration=iteration+1;
+    }
+    return 42;
+}
+'''
+        consumer.write_text(source, encoding="utf-8")
+        modules = self.manifest("enum resource modules", [provider, consumer])
+        for target in ("elf", "pe", "macho"):
+            with self.subTest(target=target):
+                self.build(target, modules)
+                self.verify(target)
+
+    @unittest.skipUnless(os.name == "nt", "Windows foreign allocator execution")
+    def test_native_windows_foreign_pages_release_on_scope_exit(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native/foreign_heap_windows.sotlas"
+        source = self.directory / "foreign owned pages.sotlas"
+        body = '''
+fn page(early:bool)->u32 {
+    using native_foreign_page_release let address:sole *mut u8=native_foreign_page_allocate(4096);
+    if address==null { return 1; }
+    unsafe{*address=42;}
+    let value:u8=unsafe{*address};
+    if early { return value as u32; }
+    return 42;
+}
+pub fn main_entry()->u32 {
+    let mut i:u32=0;
+    while i<96 {
+        if page(i%2==0)!=42 { return 2; }
+        i=i+1;
+    }
+    return 42;
+}
+'''
+        source.write_text(runtime.read_text(encoding="utf-8") + body, encoding="utf-8")
+        self.native(source, self.image("pe"), "--windows")
+        self.verify("pe")
+        source.write_text(runtime.read_text(encoding="utf-8") + body.replace(
+            "using native_foreign_page_release let", "let"), encoding="utf-8")
+        self.native(source, self.image("pe"), "--windows", expected=6)
+
     def test_box_abi_rejects_incompatible_ownership_or_descriptor(self):
         malformed = self.source("box wrong layout", '''
 struct NativeHeapBox { address:usize; }

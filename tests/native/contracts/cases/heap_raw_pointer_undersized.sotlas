@@ -1,0 +1,6 @@
+module heap_raw_pointer_undersized;
+import sotlas::runtime::owned_heap::*;
+pub fn main_entry()->u32 {
+    let owner:sole *mut u64=unsafe{native_owned_record_allocate(1) as *mut u64};
+    return 0;
+}

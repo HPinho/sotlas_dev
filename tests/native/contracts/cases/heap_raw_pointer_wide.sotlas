@@ -1,0 +1,24 @@
+module heap_raw_pointer_wide;
+import sotlas::runtime::owned_heap::*;
+
+fn make()->sole *mut u64 {
+    let owner:sole *mut u64=unsafe{native_owned_record_allocate(8) as *mut u64};
+    if owner!=null { unsafe{*owner=4294967338;} }
+    return owner;
+}
+fn read(owner:direct *mut u64)->u64 { return unsafe{*owner}; }
+pub fn main_entry()->u32 {
+    let mut i:u32=0;
+    while i<80 {
+        let original:sole *mut u64=make();
+        let owner:sole *mut u64=original;
+        if owner==null || read(owner)!=4294967338 { return 1; }
+        let small:sole *mut i16=unsafe{native_owned_record_allocate(2) as *mut i16};
+        if small==null { return 2; }
+        unsafe{*small=-42;}
+        let result:i16=unsafe{*small};
+        if result!=-42 { return 3; }
+        i=i+1;
+    }
+    return 0;
+}

@@ -1,0 +1,9 @@
+module heap_raw_pointer_plain_consume;
+import sotlas::runtime::owned_heap::*;
+
+fn consume(value:sole *mut u8)->void {}
+pub fn main_entry()->u32 {
+    let raw:*mut u8=native_owned_record_allocate(1);
+    consume(raw);
+    return 0;
+}

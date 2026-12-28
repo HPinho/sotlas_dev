@@ -1,0 +1,12 @@
+module heap_enum_resource_capture;
+import sotlas::runtime::owned_heap::*;
+
+enum Resource { Empty, Data(sole NativeOwnedBytes) }
+pub fn main_entry()->u32 {
+    let data:sole NativeOwnedBytes=native_owned_bytes_open(16);
+    using .close let resource:sole Resource=Resource::Data(data);
+    match resource {
+        Resource::Data(value) => { return 0; },
+        Resource::Empty => { return 1; },
+    }
+}
