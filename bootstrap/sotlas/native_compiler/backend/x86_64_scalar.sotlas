@@ -7549,7 +7549,7 @@ fn elf_slice_abi_machine_type(code:u32)->u32 {
     if code==10 { return TargetTypeTag::I64 as u32; }
     if code==11 { return TargetTypeTag::Bool as u32; }
     if code==12 { return TargetTypeTag::Void as u32; }
-    if (code>=14 && code<=18) || (code>=176 && code<=197) { return TargetTypeTag::Pointer as u32; }
+    if (code>=14 && code<=20) || (code>=176 && code<=197) { return TargetTypeTag::Pointer as u32; }
     if (code>=33 && code<=44) || (code>=65 && code<=76) || code==97 || code==129 || code==161 || code==162 || code==163 { return TargetTypeTag::Pointer as u32; }
     return 0;
 }
@@ -7574,7 +7574,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         let typ:u32=elf_slice_abi_machine_type(code);
         if typ==0 { return false; }
         let typed_raw:bool=code>=176 && code<=197;
-        let box_owner:bool=(code>=14 && code<=18) || typed_raw;
+        let box_owner:bool=(code>=14 && code<=20) || typed_raw;
         let slice:bool=typ==TargetTypeTag::Pointer as u32 && !box_owner;
         if box_owner { box_count=box_count+1; }
         if box_count!=0 && (slice || view_count!=0) { return false; }
@@ -7592,7 +7592,7 @@ fn elf_slice_abi_signature(object:*const u8,length:usize,at:usize,name:usize)->b
         if cursor>=length { return false; }
         if unsafe{*(object+cursor)}==95 {
             if length-cursor<2 || unsafe{*(object+cursor+1)}==0 { return false; }
-            if code==16 || code==18 || (typed_raw && code%2!=0) { return false; }
+            if code==16 || code==18 || code==20 || (typed_raw && code%2!=0) { return false; }
             if code==17 || typed_raw { return index==count && typ==result; }
             if slice || box_owner {
                 if carrier && ((code==161 && mutable_count!=0)
@@ -7635,8 +7635,11 @@ fn elf_integer_abi_signature(object: *const u8, length: usize, at: usize, name:u
     let prefix:*const u8="__sotlas_slice_v2_";
     if name<length && length-name>=18 {
         let mut position:usize=0;
-        while position<18 && unsafe{*(object+name+position)}==unsafe{*(prefix+position)} { position+=1; }
-        if position==18 { return elf_slice_abi_signature(object,length,at,name); }
+        while position<16 && unsafe{*(object+name+position)}==unsafe{*(prefix+position)} { position+=1; }
+        let version:u8=unsafe{*(object+name+16)};
+        if position==16 && (version==50 || version==51) && unsafe{*(object+name+17)}==95 {
+            return elf_slice_abi_signature(object,length,at,name);
+        }
     }
     let result: u32 = get_u32(object,length,at+4);
     if result != 16 && (result == 0 || result > 11) { return false; }

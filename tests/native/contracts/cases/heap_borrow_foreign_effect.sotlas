@@ -1,0 +1,8 @@
+module heap_borrow_foreign_effect;
+@extern(C) fn opaque(value:u32)->void;
+fn forward(value:u32)->void { opaque(value); }
+fn read(owner:direct *mut u8)->u8 {
+    forward(1);
+    return unsafe{*owner};
+}
+pub fn main_entry()->u32 { return 0; }

@@ -220,7 +220,10 @@ Seven of the eight capabilities tracked here have executable contracts.
      - [x] Native pool ownership also accepts pointers to signed and unsigned fixed-width integers, `usize`, `isize`, `f32` and `f64`. A wider allocation starts with an explicit unsafe cast of a pool allocation with a literal size large enough for the pointee. Typed native imports encode the pointee separately from its ownership role.
      - [x] Windows pages acquired via `VirtualAlloc` use a lexical `using native_foreign_page_release` owner. The compiler rejects transferring this owner out of scope or pairing it with the pool's release function. Cleanup checks the paired `VirtualFree` call.
      - [x] An enum variant can own a native pool pointer or a `NativeOwnedBytes` buffer. Fresh constructors can be packed into boxes. A typed `using .close` binding can restore a resource enum across objects and drop only its active variant. Tags can be matched with ignored resource payloads.
-     - [ ] Ownership of pointers to aggregates and unverified foreign allocations, transferable foreign owners, moving resource payloads out of enum patterns, and box storage in enclosing aggregates.
+     - [x] Within one compilation unit, a native pool owner can point to a pointer-free record. Lowering checks the literal allocation size against the computed record layout. Ownership moves on return, and a checked `direct` parameter reads the pointee without taking ownership.
+     - [x] A Windows `NativeForeignPage` can move in a heap box across calls and returns in one PE image. Implicit box cleanup and typed opening both use the paired `VirtualFree` operation. Construction stays inside the runtime allocator.
+     - [x] Functions with a checked raw or box ABI borrow reject reachable calls to unchecked foreign declarations, including through local helpers. Independently compiled native borrowers can use a checked import whose signature is enforced by the linker. The version 3 symbol is required for box borrows, so older providers cannot satisfy the checked import.
+     - [ ] Link-time identity for raw aggregate pointer layouts, independently linked Windows allocator providers, general foreign allocator and FFI effect contracts, moving resource payloads out of enum patterns, and box storage in enclosing aggregates.
 
 ### Remaining priorities
 

@@ -1685,8 +1685,8 @@ pub fn target_module_validate_calls(
                                     let low:u8=unsafe{*(kind+1)};
                                     if unsafe{*(kind+2)}!=95 {
                                         if high==48 && (low==101 || low==102) { expected_role=1; }
-                                        if high==49 && low==49 { expected_role=1; }
-                                        if high==49 && (low==48 || low==50) { expected_role=3; }
+                                        if high==49 && (low==49 || low==51) { expected_role=1; }
+                                        if high==49 && (low==48 || low==50 || low==52) { expected_role=3; }
                                         if high==98 || high==99 {
                                             let mut digit:u8=16;
                                             if low>=48 && low<=57 { digit=low-48; }

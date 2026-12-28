@@ -356,6 +356,52 @@ pub fn main_entry()->u32 {
                 self.build(target, modules)
                 self.verify(target)
 
+    def test_raw_borrow_checks_transitive_effects_in_separately_compiled_provider(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native/owned_heap.sotlas"
+        provider = self.directory / "borrow effect provider.sotlas"
+        body = '''
+fn offset()->u64 { return 0; }
+@box_abi pub fn new_raw()->sole *mut u8 {
+    let raw:sole *mut u8=native_owned_record_allocate(1);
+    if raw!=null { unsafe{*raw=42;} }
+    return raw;
+}
+@box_abi pub fn read_raw(raw:direct *mut u8)->u64 {
+    let value:u8=unsafe{*raw};
+    let extra:u64=offset();
+    return (value as u64)+extra;
+}
+'''
+        provider.write_text(runtime.read_text(encoding="utf-8") + body, encoding="utf-8")
+        caller = self.source("borrow effect caller", '''
+@box_abi fn read_raw(raw:direct *mut u8)->u64;
+@box_abi fn native_owned_raw_release(owner:sole *mut u8)->void;
+@box_abi fn new_raw()->sole *mut u8;
+fn forward(raw:direct *mut u8)->u64 { return read_raw(raw); }
+pub fn main_entry()->u32 {
+    let raw:sole *mut u8=new_raw();
+    if raw==null { return 1; }
+    let result:u64=forward(raw);
+    return result as u32;
+}
+''')
+        provider_object = self.directory / "borrow effect provider.o"
+        self.native(provider, provider_object, "--object")
+        self.assertTrue(b"__sotlas_slice_v3_1208_read_raw\0" in provider_object.read_bytes(),
+                        "the object must carry the verified borrow ABI version")
+        modules = self.manifest("borrow effect modules", [provider, caller])
+        for target in ("elf", "pe", "macho"):
+            with self.subTest(target=target):
+                self.build(target, modules)
+                self.verify(target)
+        foreign_body = body.replace(
+            "fn offset()->u64 { return 0; }",
+            "@extern(C) fn opaque()->u64; fn offset()->u64 { return opaque(); }",
+        )
+        provider.write_text(runtime.read_text(encoding="utf-8") + foreign_body, encoding="utf-8")
+        result = self.native(provider, self.directory / "unchecked provider.o", "--object", expected=6)
+        self.assertIn(b"borrow reaches unverified foreign effects", result.stderr)
+
     @unittest.skipUnless(os.name == "nt", "Windows foreign allocator execution")
     def test_native_windows_foreign_pages_release_on_scope_exit(self):
         runtime = Path(__file__).resolve().parents[1] / "runtime/native/foreign_heap_windows.sotlas"
@@ -383,6 +429,42 @@ pub fn main_entry()->u32 {
         self.verify("pe")
         source.write_text(runtime.read_text(encoding="utf-8") + body.replace(
             "using native_foreign_page_release let", "let"), encoding="utf-8")
+        self.native(source, self.image("pe"), "--windows", expected=6)
+
+    @unittest.skipUnless(os.name == "nt", "Windows foreign allocator execution")
+    def test_native_windows_boxes_transfer_foreign_pages_and_keep_their_cleanup(self):
+        runtime = Path(__file__).resolve().parents[1] / "runtime/native"
+        foreign = (runtime / "foreign_heap_windows.sotlas").read_text(encoding="utf-8")
+        heap = (runtime / "owned_heap.sotlas").read_text(encoding="utf-8").split("\n", 1)[1]
+        source = self.directory / "foreign page boxes.sotlas"
+        body = '''
+fn make()->sole NativeHeapBox {
+    let page:sole NativeForeignPage=native_foreign_owner_open(4096);
+    let box:sole NativeHeapBox=heap_pack(page,native_foreign_owner_close);
+    return box;
+}
+fn relay(box:sole NativeHeapBox)->sole NativeHeapBox { return box; }
+fn consume(box:sole NativeHeapBox,open:bool)->u32 {
+    if !open { return 42; }
+    using native_foreign_owner_close let page:sole NativeForeignPage=heap_unpack(box);
+    if !native_foreign_owner_ready(page) || native_foreign_owner_get(page,17)!=0 { return 1; }
+    return 42;
+}
+pub fn main_entry()->u32 {
+    let mut step:u32=0;
+    while step<96 {
+        let box:sole NativeHeapBox=relay(make());
+        if consume(box,step%2==0)!=42 { return 2; }
+        step=step+1;
+    }
+    return 42;
+}
+'''
+        source.write_text(foreign + heap + body, encoding="utf-8")
+        self.native(source, self.image("pe"), "--windows")
+        self.verify("pe")
+        forged = body.replace("native_foreign_owner_open(4096)", "NativeForeignPage{base:null,length:0}")
+        source.write_text(foreign + heap + forged, encoding="utf-8")
         self.native(source, self.image("pe"), "--windows", expected=6)
 
     def test_box_abi_rejects_incompatible_ownership_or_descriptor(self):

@@ -3536,7 +3536,12 @@ impl ScalarLowering {
     }
 
     pub fn slice_abi_symbol(mut self:&mut Self,name:TargetSourceSlice,function:usize)->TargetSourceSlice {
-        let prefix:*const u8="__sotlas_slice_v2_";
+        let sem:Sema=Sema::new();
+        let mut prefix:*const u8="__sotlas_slice_v2_";
+        // Older objects did not verify the effects of box borrowers.
+        if sem.checked_box_borrow(self.nodes,self.node_count,function,self.source,self.source_len) {
+            prefix="__sotlas_slice_v3_";
+        }
         let start:usize=unsafe{g_extended_len};
         if start>TARGET_EXTENDED_SOURCE_CAPACITY || TARGET_EXTENDED_SOURCE_CAPACITY-start<4096 {
             return TargetSourceSlice::empty();
@@ -4516,6 +4521,17 @@ impl ScalarLowering {
                     }
                     if sem.raw_heap_pointer_type(self.nodes,self.node_count,owned_type,self.source,self.source_len)
                         && sem.raw_heap_pointer_source(self.nodes,self.node_count,expression.parent,owned_type,self.source,self.source_len) {
+                        let aggregate:u32=self.pointer_pointee_struct_id(cast_type_index);
+                        if aggregate!=0 {
+                            let row:usize=aggregate as usize-1;
+                            let size:usize=sem.raw_heap_pool_call(self.nodes,self.node_count,value_index,self.source,self.source_len);
+                            let mut requested:u64=0;
+                            if !self.array_record_copyable(aggregate,0) || self.struct_alignments[row]>8
+                                || !sem.integer_literal_bits(self.nodes,self.node_count,size,self.source,self.source_len,
+                                    unsafe{(&mut requested) as *mut u64}) || requested<self.struct_sizes[row] as u64 {
+                                return 0;
+                            }
+                        }
                         return self.lower_expression(value_index,TargetTypeTag::Pointer,first_parameter,parameter_count);
                     }
                 }

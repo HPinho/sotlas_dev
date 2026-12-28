@@ -51,3 +51,26 @@ pub fn native_foreign_page_release(address:*mut u8)->void {
     let released:u32=sotlas_windows_call_scalar(release,unsafe{args as *const u64}) as u32;
     gate (released!=0) {}
 }
+
+// The native box keeps the consuming close operation in the owning object.
+pub struct NativeForeignPage { base:*mut u8; length:usize; }
+
+pub fn native_foreign_owner_open(length:usize)->sole NativeForeignPage {
+    let base:*mut u8=native_foreign_page_allocate(length);
+    if base==null { return NativeForeignPage{base:null,length:0}; }
+    return NativeForeignPage{base:base,length:length};
+}
+
+@box_abi pub fn native_foreign_owner_ready(owner:direct NativeForeignPage)->bool {
+    return owner.base!=null;
+}
+
+@box_abi pub fn native_foreign_owner_get(owner:direct NativeForeignPage,index:usize)->u8 {
+    if owner.base==null || index>=owner.length { return 0; }
+    let base:*mut u8=owner.base;
+    return unsafe{*(base+index)};
+}
+
+@box_abi pub fn native_foreign_owner_close(owner:sole NativeForeignPage)->void {
+    native_foreign_page_release(owner.base);
+}
