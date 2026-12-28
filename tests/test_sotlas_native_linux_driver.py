@@ -277,15 +277,28 @@ module syscall_probe;
         self.run_tool([str(self.seed), "--check", str(source)], env=environment)
         self.run_tool([str(self.seed), str(source), str(output)], env=environment)
         self.run_tool([str(output)], expected=42, env=environment)
-        unsupported = ["module gate;pub struct Token{pub value:u32;}fn use(x:"+domain+(" *mut Token" if domain in ("sole","whisper","direct") else " Token")+")->u32{return 42;}" for domain in ("sole","shared","region","device","external","island","whisper","direct")]
-        unsupported.append("module gate;fn load()->u32{return 42;}flow Compute{stage seed=load;}")
-        for index, text in enumerate(unsupported):
-            with self.subTest(index=index):
+        record = "module gate;pub struct Token{pub value:u32;}"
+        entry = "pub fn main_entry()->u32{return 42;}"
+        unsupported = [
+            (domain, record + f"fn use(x:{domain} Token)->u32{{return 42;}}" + entry, 6)
+            for domain in ("shared", "region", "device", "external", "island")
+        ]
+        unsupported.append((
+            "whisper pointer", record + "fn use(x:whisper *mut Token)->u32{return 42;}" + entry, 6,
+        ))
+        # Aggregate raw pointers are local. Their layouts are not part of the object ABI.
+        unsupported.extend(
+            (f"{domain} aggregate pointer ABI",
+             record + f"@box_abi pub fn use(x:{domain} *mut Token)->u32{{return 42;}}" + entry, 6)
+            for domain in ("sole", "direct")
+        )
+        unsupported.append(("Flow", "module gate;fn load()->u32{return 42;}flow Compute{stage seed=load;}", 5))
+        for index, (name, text, code) in enumerate(unsupported):
+            with self.subTest(case=name):
                 source = self.directory / ("unsupported_"+str(index)+".sotlas")
                 source.write_text(text, encoding="utf-8")
                 output = self.directory / ("unsupported_"+str(index)+"")
                 output.write_bytes(b"preserve")
-                code = 5 if index == 8 else 6
                 self.run_tool([str(self.seed), "--check", str(source)], expected=code, env=environment)
                 self.run_tool([str(self.seed), str(source), str(output)], expected=code, env=environment)
                 self.assertEqual(output.read_bytes(), b"preserve")
